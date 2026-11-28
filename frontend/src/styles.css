@@ -426,3 +426,96 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .notification-item { flex-wrap: wrap; }
   .notification-detail, .notification-read { margin-left: 48px; }
 }
+
+/* Escritorio: menú y contenido con desplazamiento independiente. La ventana ya no se desplaza;
+   el menú tiene su propia barra (si no cabe) y el contenido la suya, sin que uno mueva al otro. */
+@media (min-width: 761px) {
+  .app-frame { height: 100vh; height: 100dvh; overflow: hidden; }
+  .sidebar { height: 100%; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #2b4a61 transparent; }
+  .sidebar-nav { flex: 0 0 auto; overflow: visible; }
+  .app-main { height: 100%; overflow-y: auto; overscroll-behavior: contain; }
+}
+
+/* Campos de formulario con la misma altura (Safari ignora min-height en <select> nativos). */
+label > input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), label > select, .add-consumption select, .add-consumption input { height: 44px; min-height: 44px; }
+label > select, .add-consumption select, .products-filters select, .date-filters select {
+  -webkit-appearance: none; appearance: none; padding: 0 36px 0 12px; color: #172033; font: inherit; font-size: 14px;
+  background: white url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2362758a' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center / 14px;
+}
+.purchase-add-line, .purchase-new-product { align-items: end; }
+.purchase-add-line > button { height: 44px; }
+
+/* Paginación de listas (componente Pagination). */
+.pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pagination-summary { color: var(--muted-ink); font-size: 13px; }
+.pagination-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pagination-controls button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 36px; height: 36px; padding: 0 10px; color: var(--ink); background: white; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; font-weight: 700; }
+.pagination-controls button:hover:not(:disabled) { border-color: var(--teal); color: var(--teal); }
+.pagination-controls button.active { color: white; background: var(--teal); border-color: var(--teal); }
+.pagination-controls button:disabled { opacity: .45; cursor: not-allowed; }
+.pagination-gap { padding: 0 4px; color: var(--muted-ink); }
+@media (max-width: 600px) { .pagination { justify-content: center; } .pagination-summary { width: 100%; text-align: center; } }
+
+/* Pestañas de Reportes. */
+.report-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+.report-tab { margin-bottom: -1px; padding: 11px 16px; color: var(--muted-ink); background: none; border: 0; border-bottom: 3px solid transparent; font-size: 14px; font-weight: 750; white-space: nowrap; }
+.report-tab:hover { color: var(--ink); }
+.report-tab.active { color: var(--teal); border-bottom-color: var(--teal); }
+
+/* Tarjetas de indicadores parejas: misma altura por fila y nombres largos en máximo 2 líneas. */
+.kpi-grid { grid-auto-rows: 1fr; }
+.kpi-card strong { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+
+/* Menú lateral más compacto para que quepa completo en pantallas bajas. */
+@media (min-width: 761px) {
+  .sidebar-brand { padding-bottom: 20px; }
+  .nav-item { min-height: 36px; }
+  .nav-label.secondary-label { margin-top: 16px; }
+}
+
+/* Texto de comparación de las tarjetas del resumen: compacto para que las tarjetas queden parejas. */
+.report-summary .metric-card small { font-size: 12px; line-height: 1.35; }
+
+/* Conteo físico: aviso de cuántos productos tienen diferencia en todas las páginas. */
+.count-summary { margin: 12px 0 0; color: var(--warning); font-size: 13px; font-weight: 700; }
+
+/* Buscador dentro de listas (Notificaciones). */
+.list-search { position: relative; display: flex; align-items: center; gap: 8px; margin: 4px 0 12px; padding: 0 12px; color: var(--muted-ink); background: white; border: 1px solid #cbd5df; border-radius: 6px; }
+.list-search:focus-within { border-color: var(--teal); box-shadow: 0 0 0 3px #16728e20; }
+.list-search > input { flex: 1; height: 42px; min-height: 42px; padding: 0; border: 0; box-shadow: none; background: transparent; font-weight: 500; }
+.list-search > input:focus { box-shadow: none; }
+.list-search-count { flex: 0 0 auto; font-size: 12px; font-weight: 700; }
+
+/* Auditoría agrupada por día. */
+.audit-toolbar { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.audit-toolbar p { margin: 0; }
+.audit-day-filter { min-width: 240px; }
+.audit-day + .audit-day { margin-top: 18px; }
+.audit-day-title { display: flex; align-items: center; gap: 7px; margin: 10px 0 2px; padding: 8px 12px; color: var(--ink); background: #f1f5f7; border-radius: 6px; font-size: 14px; }
+.audit-day-title span { margin-left: auto; color: var(--muted-ink); font-size: 12px; font-weight: 600; }
+
+/* Empleados: botones de editar y activar/desactivar en la misma columna. */
+.employee-row { grid-template-columns: minmax(0, 1fr) 170px auto auto; }
+.employee-actions { display: inline-flex; gap: 6px; }
+@media (max-width: 600px) { .employee-row { grid-template-columns: minmax(0, 1fr) auto auto; } }
+
+/* Historial de ventas. */
+.sales-filters { display: grid; grid-template-columns: minmax(0, 1fr) 220px 180px; align-items: end; gap: 12px; margin-top: 14px; }
+.sales-filters .list-search { margin: 0; }
+.sales-table { display: grid; }
+.sales-row { display: grid; grid-template-columns: 110px 130px minmax(0, 1fr) minmax(0, 1.3fr) minmax(0, 1fr) 110px 104px; align-items: center; gap: 12px; padding: 11px 0; border-top: 1px solid #e5eaee; font-size: 14px; }
+.sales-head { padding: 8px 0; border-top: 0; color: var(--muted-ink); font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
+.sales-row.cancelled > *:not(.sales-actions) { opacity: .6; }
+.sales-row .align-right { text-align: right; }
+.sale-where { font-weight: 700; }
+.sale-badge { display: inline-block; margin-left: 6px; padding: 2px 7px; color: var(--danger); background: #fdecea; border-radius: 99px; font-size: 11px; font-weight: 800; vertical-align: middle; }
+.sales-actions { display: inline-flex; justify-content: flex-end; gap: 6px; }
+.sales-actions .secondary-button { min-height: 34px; padding: 0 12px; }
+@media (max-width: 1100px) {
+  .sales-filters { grid-template-columns: 1fr 1fr; }
+  .sales-filters .list-search { grid-column: 1 / -1; }
+  .sales-head { display: none; }
+  .sales-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+  .sales-row > :nth-child(6) { grid-column: 2; grid-row: 1; }
+  .sales-row .sales-actions { grid-column: 2; grid-row: 2 / span 3; align-self: center; }
+}

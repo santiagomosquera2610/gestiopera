@@ -6,11 +6,23 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BillaresPos.Api.Tenancy;
 
+/// <summary>
+/// Marca del negocio: nombre y logo como data URL (imagen en Base64), o null si no tiene logo.
+/// </summary>
 public sealed record TenantBrandingResponse(string Name, string? LogoDataUrl);
+/// <summary>
+/// Solicitud para actualizar el nombre y el logo (data URL PNG/JPG/WEBP) del negocio.
+/// </summary>
 public sealed record UpdateTenantBrandingRequest(string Name, string? LogoDataUrl);
 
+/// <summary>
+/// Endpoints HTTP de la marca del negocio (nombre y logo usados en la interfaz y en los PDF).
+/// </summary>
 public static class TenantBrandingEndpoints
 {
+    /// <summary>
+    /// Registra el grupo /api/tenants/branding (requiere autenticación): GET para consultar y PUT (solo OWNER) para actualizar.
+    /// </summary>
     public static void MapTenantBrandingEndpoints(this WebApplication app)
     {
         var group = app.MapGroup("/api/tenants/branding").RequireAuthorization().WithTags("Tenancy");
@@ -18,6 +30,13 @@ public static class TenantBrandingEndpoints
         group.MapPut("", UpdateAsync).RequireAuthorization("OwnerOnly");
     }
 
+    /// <summary>
+    /// Devuelve el nombre y el logo del negocio actual.
+    /// </summary>
+    /// <remarks>
+    /// GET /api/tenants/branding. Requiere usuario autenticado (cualquier rol).
+    /// Lanza ForbiddenException si no hay negocio resuelto; responde 404 si el negocio no existe o está inactivo.
+    /// </remarks>
     private static async Task<IResult> GetAsync(AppDbContext db, ICurrentTenant tenant, CancellationToken ct)
     {
         if (tenant.TenantId is null) throw new ForbiddenException("Se requiere un negocio autenticado.");
@@ -28,6 +47,14 @@ public static class TenantBrandingEndpoints
         return branding is null ? Results.NotFound() : Results.Ok(branding);
     }
 
+    /// <summary>
+    /// Actualiza el nombre y el logo del negocio actual.
+    /// </summary>
+    /// <remarks>
+    /// PUT /api/tenants/branding. Política "OwnerOnly".
+    /// Valida: nombre obligatorio de máximo 160 caracteres; logo opcional, data URL PNG/JPEG/WEBP de máximo 1.000.000 caracteres.
+    /// Un logo vacío lo elimina (queda null). Guarda UpdatedAt y devuelve la marca actualizada; 404 si el negocio no existe o está inactivo.
+    /// </remarks>
     private static async Task<IResult> UpdateAsync(UpdateTenantBrandingRequest request, AppDbContext db, ICurrentTenant tenant, CancellationToken ct)
     {
         if (tenant.TenantId is null) throw new ForbiddenException("Se requiere un negocio autenticado.");

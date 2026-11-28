@@ -8,16 +8,30 @@ import { useAuthStore } from '../authStore'
 import type { Product, SessionDetail, SessionResult, Table } from '../types'
 import { EmptyState, Feedback, SectionHeading } from '../components/ui'
 
+/** URL base de la API, usada aquí para conectarse al hub de SignalR. */
 const apiUrl = import.meta.env.VITE_API_URL ?? 'http://localhost:5080'
+/** Formatea un valor como pesos colombianos sin decimales. */
 function formatMoney(value: number) { return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(value) }
+/**
+ * Segundos de juego transcurridos en una mesa, calculados en el cliente:
+ * ahora − inicio − pausas acumuladas − la pausa en curso (si la mesa está pausada).
+ */
 function elapsed(table: Table) {
   if (!table.startedAtUtc) return 0
   const pausedNow = table.pausedAtUtc ? Math.max(0, Math.floor((Date.now() - Date.parse(table.pausedAtUtc)) / 1000)) : 0
   return Math.max(0, Math.floor((Date.now() - Date.parse(table.startedAtUtc)) / 1000) - table.totalPausedSeconds - pausedNow)
 }
+/** Formatea una fecha ISO como hora local HH:MM. */
 function formatClock(value: string) { return new Intl.DateTimeFormat('es-CO', { hour: '2-digit', minute: '2-digit' }).format(new Date(value)) }
+/** Convierte segundos al formato de cronómetro HH:MM:SS. */
 function formatTime(seconds: number) { const h = Math.floor(seconds / 3600); const m = Math.floor((seconds % 3600) / 60); const s = seconds % 60; return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` }
 
+/**
+ * Mesas (todos los roles). Muestra por separado las mesas de billar (cronómetro por tiempo) y las
+ * de bar (solo consumo), con acciones de iniciar/abrir cuenta, pausar, reanudar y gestionar.
+ * Se mantiene al día con un reloj de 1 s, SignalR (evento `tableUpdated`) y, en el modal, polling cada 5 s.
+ * Al cerrar una mesa muestra el resumen y el botón para descargar el comprobante.
+ */
 export default function TablesPage() {
   const auth = useAuthStore((state) => state.auth)
   const logout = useAuthStore((state) => state.logout)
@@ -28,10 +42,14 @@ export default function TablesPage() {
   const [closed, setClosed] = useState<{ tableName: string; result: SessionResult } | null>(null)
   const { data: tables = [], isLoading, isError, refetch } = useQuery({ queryKey: ['tables'], queryFn: getTables })
   const { data: products = [] } = useQuery({ queryKey: ['products'], queryFn: getProducts })
+  // Detalle de la sesión de la mesa seleccionada; solo se consulta si hay una sesión activa.
   const sessionId = selected?.activeSessionId ?? ''
   const { data: detail, refetch: refetchDetail } = useQuery<SessionDetail>({ queryKey: ['session', sessionId], queryFn: () => getSession(sessionId), enabled: Boolean(sessionId), refetchInterval: 5000 })
 
+  // Re-renderiza cada segundo para que avancen los cronómetros.
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer) }, [])
+  // Conexión SignalR al hub de billar: ante `tableUpdated` recarga las mesas y el detalle abierto.
+  // Se reconecta al cambiar el token o la mesa seleccionada.
   useEffect(() => {
     const connection = new HubConnectionBuilder().withUrl(`${apiUrl}/hubs/billiards`, { accessTokenFactory: () => auth?.accessToken ?? '' }).withAutomaticReconnect().configureLogging(LogLevel.Warning).build()
     connection.on('tableUpdated', () => { client.invalidateQueries({ queryKey: ['tables'] }); if (selected?.activeSessionId) void refetchDetail() })
@@ -42,8 +60,10 @@ export default function TablesPage() {
   const occupied = useMemo(() => tables.filter((table) => table.status !== 'Available').length, [tables])
   const billiardTables = tables.filter((table) => table.kind !== 'Regular')
   const barTables = tables.filter((table) => table.kind === 'Regular')
+  /** Ejecuta una acción sobre una mesa, recarga la lista y muestra el mensaje (de éxito o el error). */
   async function action(task: () => Promise<unknown>, success: string) { setMessage(''); try { await task(); await refetch(); setMessage(success) } catch (err) { setMessage(err instanceof Error ? err.message : 'No se pudo completar la operación') } }
 
+  // `now` solo se usa para forzar el re-render; esto evita el aviso de variable sin usar.
   void now
 
   return <AppLayout
@@ -63,6 +83,10 @@ export default function TablesPage() {
   </AppLayout>
 }
 
+/**
+ * Tarjeta de una mesa. Billar: tarifa, cronómetro e incremento de cobro; botones Iniciar, Pausar,
+ * Reanudar y Gestionar. Bar: total consumido y hora de apertura; botones Abrir cuenta y Ver cuenta.
+ */
 function TableCard({ table, onAction, onManage }: { table: Table; onAction: (task: () => Promise<unknown>, success: string) => Promise<void>; onManage: (table: Table) => void }) {
   const active = table.status !== 'Available'
   const isBar = table.kind === 'Regular'
@@ -80,11 +104,18 @@ function TableCard({ table, onAction, onManage }: { table: Table; onAction: (tas
   </article>
 }
 
+/**
+ * Modal de cuenta de una mesa: resumen (inicio, tiempo, valor de mesa o consumo, total), lista de
+ * consumos con stepper −/+ y botón para quitar, y selector para agregar productos con stock.
+ * El cobro tiene dos pasos: primero nombre y total recibido, luego una confirmación que exige que
+ * el recibido coincida exactamente con el total. Esc cierra la confirmación o el modal.
+ */
 function SessionPanel({ table, detail, products, onClose, onClosed, onChanged }: { table: Table; detail: SessionDetail; products: Product[]; onClose: () => void; onClosed: (result: SessionResult) => void; onChanged: () => void }) {
   const [productId, setProductId] = useState(products[0]?.id ?? '')
   const [quantity, setQuantity] = useState('1')
   const [amount, setAmount] = useState(String(detail.total))
   const [customerName, setCustomerName] = useState('')
+  // Mantiene el "total recibido" sincronizado con el total cada vez que este cambia.
   useEffect(() => { setAmount(String(detail.total)) }, [detail.total])
   const [error, setError] = useState('')
   const [confirming, setConfirming] = useState(false)
@@ -95,27 +126,32 @@ function SessionPanel({ table, detail, products, onClose, onClosed, onChanged }:
   const received = Number(amount)
   const amountMatches = received === detail.total
   const productCount = detail.consumptions.reduce((sum, item) => sum + item.quantity, 0)
+  // Atajo Esc: sale de la confirmación o cierra el modal (no hace nada mientras se está cobrando).
   useEffect(() => {
     function onKey(event: KeyboardEvent) { if (event.key === 'Escape' && !closing) { if (confirming) setConfirming(false); else onClose() } }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [confirming, closing, onClose])
+  /** Agrega el producto y la cantidad seleccionados a la cuenta. */
   async function add() {
     setError('')
     try { await addConsumption(detail.sessionId, productId, Number(quantity)); setQuantity('1'); onChanged() }
     catch (err) { setError(err instanceof Error ? err.message : 'No se pudo agregar el consumo') }
   }
+  /** Cambia la cantidad de un consumo (stepper); bloquea esa línea mientras se guarda. */
   async function changeQuantity(consumptionId: string, quantity: number) {
     setError(''); setBusyLine(consumptionId)
     try { await updateConsumption(detail.sessionId, consumptionId, quantity); onChanged() }
     catch (err) { setError(err instanceof Error ? err.message : 'No se pudo cambiar la cantidad') }
     finally { setBusyLine(null) }
   }
+  /** Quita un consumo de la cuenta. */
   async function remove(consumptionId: string) {
     setError('')
     try { await deleteConsumption(detail.sessionId, consumptionId); onChanged() }
     catch (err) { setError(err instanceof Error ? err.message : 'No se pudo eliminar el consumo') }
   }
+  /** Cierra la sesión y cobra el valor recibido; si falla, vuelve del paso de confirmación y muestra el error. */
   async function close() {
     setError(''); setClosing(true)
     try { const result = await closeSession(detail.sessionId, received, customerName); onClosed(result); onChanged() }

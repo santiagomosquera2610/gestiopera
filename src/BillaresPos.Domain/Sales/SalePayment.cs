@@ -2,6 +2,9 @@ using BillaresPos.Domain.Common;
 
 namespace BillaresPos.Domain.Sales;
 
+/// <summary>
+/// Pago aplicado a una venta. Una venta puede tener varios pagos (por ejemplo parte en efectivo y parte por Nequi).
+/// </summary>
 public sealed class SalePayment : ITenantOwned
 {
     public Guid Id { get; set; }

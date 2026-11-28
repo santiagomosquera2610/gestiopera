@@ -8,8 +8,20 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BillaresPos.Api.Jobs;
 
+/// <summary>
+/// Jobs de Hangfire que generan documentos PDF: recibos de venta y reportes diarios/mensuales por negocio,
+/// guardándolos en GeneratedDocuments.
+/// </summary>
 public sealed class PdfGenerationJobs(IServiceScopeFactory scopeFactory)
 {
+    /// <summary>
+    /// Genera el PDF del recibo de la venta referenciada por el documento y lo guarda como Generated.
+    /// No hace nada si el documento no existe o ya fue generado.
+    /// </summary>
+    /// <remarks>
+    /// Convierte las fechas a la zona horaria del negocio e incluye mesa, inicio y fin si la venta viene de una sesión
+    /// de billar (ver <see cref="BilliardSaleLookup"/>). Si falla, marca el documento Failed con el error y relanza.
+    /// </remarks>
     public async Task GenerateSaleReceiptAsync(Guid documentId)
     {
         using var scope = scopeFactory.CreateScope();
@@ -62,6 +74,10 @@ public sealed class PdfGenerationJobs(IServiceScopeFactory scopeFactory)
         }
     }
 
+    /// <summary>
+    /// Para cada negocio activo genera el reporte PDF del día anterior (según su hora local),
+    /// con tipo DAILY_REPORT y nombre reporte-diario-yyyyMMdd.pdf.
+    /// </summary>
     public async Task GenerateDailyReportsAsync()
     {
         using var scope = scopeFactory.CreateScope();
@@ -74,6 +90,10 @@ public sealed class PdfGenerationJobs(IServiceScopeFactory scopeFactory)
         }
     }
 
+    /// <summary>
+    /// Para cada negocio activo genera el reporte PDF del mes calendario anterior (según su hora local),
+    /// con tipo MONTHLY_REPORT y nombre reporte-mensual-yyyyMM.pdf.
+    /// </summary>
     public async Task GenerateMonthlyReportsAsync()
     {
         using var scope = scopeFactory.CreateScope();
@@ -88,6 +108,9 @@ public sealed class PdfGenerationJobs(IServiceScopeFactory scopeFactory)
         }
     }
 
+    /// <summary>
+    /// Reintenta, en orden de creación, hasta 50 recibos de venta (SALE_RECEIPT) que quedaron en estado Failed.
+    /// </summary>
     public async Task RetryFailedPdfJobsAsync()
     {
         using var scope = scopeFactory.CreateScope();
@@ -102,6 +125,15 @@ public sealed class PdfGenerationJobs(IServiceScopeFactory scopeFactory)
             await GenerateSaleReceiptAsync(id);
     }
 
+    /// <summary>
+    /// Genera (o regenera si no quedó Generated) el PDF de reporte de un negocio para el rango [from, to],
+    /// comparándolo con el periodo anterior de la misma cantidad de días.
+    /// </summary>
+    /// <remarks>
+    /// Identifica el documento por negocio + tipo + nombre de archivo; si ya está Generated no hace nada.
+    /// Lo guarda primero como Pending, calcula métricas con ReportEndpoints.BuildMetricsAsync y, si falla,
+    /// lo marca Failed con el error y relanza.
+    /// </remarks>
     private async Task GenerateReportAsync(IServiceProvider services, Domain.Tenancy.Tenant tenant, DateOnly from, DateOnly to, string documentType, string fileName)
     {
         var db = services.GetRequiredService<AppDbContext>();
@@ -149,11 +181,17 @@ public sealed class PdfGenerationJobs(IServiceScopeFactory scopeFactory)
         }
     }
 
+    /// <summary>
+    /// Copia las métricas del reporte al modelo que consume el generador de PDF.
+    /// </summary>
     private static ReportPdfMetrics ToPdfMetrics(ReportMetrics metrics) => new(
         metrics.GrossSales, metrics.ProductRevenue, metrics.BilliardRevenue, metrics.CostOfGoodsSold,
         metrics.GrossProfit, metrics.Expenses, metrics.OperatingResult, metrics.CashPayments,
         metrics.ElectronicPayments, metrics.BilliardHours, metrics.CompletedSales, metrics.CancelledSales);
 
+    /// <summary>
+    /// Devuelve el nombre en español del medio de pago para mostrarlo en el recibo.
+    /// </summary>
     private static string PaymentName(PaymentMethod method) => method switch
     {
         PaymentMethod.Cash => "Efectivo",
@@ -164,6 +202,9 @@ public sealed class PdfGenerationJobs(IServiceScopeFactory scopeFactory)
         _ => "Otro"
     };
 
+    /// <summary>
+    /// Busca la zona horaria por id; si "America/Bogota" no existe en el sistema (Windows), usa "SA Pacific Standard Time".
+    /// </summary>
     private static TimeZoneInfo FindTimeZone(string id)
     {
         try { return TimeZoneInfo.FindSystemTimeZoneById(id); }

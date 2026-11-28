@@ -5,8 +5,15 @@ using Microsoft.EntityFrameworkCore.Design;
 
 namespace BillaresPos.Infrastructure.Persistence;
 
+/// <summary>
+/// Fábrica que usan las herramientas de EF Core (dotnet ef migrations) en tiempo de diseño,
+/// cuando no existe el contenedor de dependencias de la API.
+/// </summary>
 public sealed class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbContext>
 {
+    /// <summary>
+    /// Crea el contexto contra la base local de desarrollo, sin tenant ni usuario.
+    /// </summary>
     public AppDbContext CreateDbContext(string[] args)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -16,6 +23,9 @@ public sealed class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbConte
         return new AppDbContext(options, new DesignTimeCurrentTenant(), new DesignTimeCurrentUser(), new SystemClock());
     }
 
+    /// <summary>
+    /// Usuario vacío (no autenticado) para tiempo de diseño.
+    /// </summary>
     private sealed class DesignTimeCurrentUser : ICurrentUser
     {
         public Guid? UserId => null;
@@ -25,6 +35,9 @@ public sealed class AppDbContextFactory : IDesignTimeDbContextFactory<AppDbConte
         public bool IsInRole(string role) => false;
     }
 
+    /// <summary>
+    /// Tenant sin resolver para tiempo de diseño (valores por defecto de Colombia).
+    /// </summary>
     private sealed class DesignTimeCurrentTenant : ICurrentTenant
     {
         public Guid? TenantId => null;

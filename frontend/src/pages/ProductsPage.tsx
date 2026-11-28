@@ -2,13 +2,20 @@ import { FormEvent, useMemo, useState } from 'react'
 import { PackagePlus, Pencil, RefreshCw, Settings2, Trash2 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import AppLayout from '../components/AppLayout'
-import { EmptyState, Feedback, Panel, SectionHeading } from '../components/ui'
+import { EmptyState, Feedback, Pagination, Panel, SectionHeading, usePagination } from '../components/ui'
 import { adjustInventory, createProduct, deactivateProduct, getProducts, updateProduct } from '../api'
 import { useAuthStore } from '../authStore'
 import type { Product } from '../types'
 
+/** Formatea un valor como pesos colombianos sin decimales. */
 const money = (value: number) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(value)
 
+/**
+ * Catálogo de productos activos (visible para todos los roles) con buscador por nombre/SKU
+ * y filtros por estado de stock (normal, bajo, sin stock).
+ * Solo OWNER/ADMINISTRATOR (`canManage`) ven el costo, el formulario de nuevo producto
+ * y las acciones de editar, ajustar inventario y desactivar.
+ */
 export default function ProductsPage() {
   const client = useQueryClient()
   const query = useQuery({ queryKey: ['products'], queryFn: getProducts })
@@ -21,17 +28,22 @@ export default function ProductsPage() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const products = query.data ?? []
+  // Productos activos que coinciden con la búsqueda y con el filtro de estado de stock.
   const filtered = useMemo(() => products.filter(product => {
     const matchesSearch = product.name.toLowerCase().includes(search.toLowerCase()) || product.sku?.toLowerCase().includes(search.toLowerCase())
     const matchesStatus = status === 'all' || status === 'out' && product.currentStock <= 0 || status === 'low' && product.currentStock > 0 && product.currentStock <= product.minimumStock || status === 'ok' && product.currentStock > product.minimumStock
     return product.isActive && matchesSearch && matchesStatus
   }), [products, search, status])
+  const productsPage = usePagination(filtered, 10, `${search}|${status}`)
   const lowCount = products.filter(product => product.isActive && product.currentStock > 0 && product.currentStock <= product.minimumStock).length
   const outCount = products.filter(product => product.isActive && product.currentStock <= 0).length
+  /** Invalida productos, resumen y notificaciones para que reflejen el cambio. */
   const refresh = () => { void client.invalidateQueries({ queryKey: ['products'] }); void client.invalidateQueries({ queryKey: ['dashboard'] }); void client.invalidateQueries({ queryKey: ['notifications-unread'] }) }
+  // Mutaciones para desactivar y para editar un producto.
   const deactivate = useMutation({ mutationFn: (id: string) => deactivateProduct(id), onSuccess: () => { setMessage('Producto desactivado'); setError(''); setConfirmProduct(null); refresh() }, onError: (err: Error) => setError(err.message) })
   const update = useMutation({ mutationFn: ({ id, value }: { id: string; value: { name: string; sku: string; unitCost: number; salePrice: number; minimumStock: number; criticalStock: number } }) => updateProduct(id, value), onSuccess: () => { setMessage('Producto actualizado correctamente'); setError(''); setEditProduct(null); refresh() }, onError: (err: Error) => setError(err.message) })
 
+  /** Lee el formulario de nuevo producto, lo crea en la API y limpia el formulario si todo sale bien. */
   async function submitCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const formElement = event.currentTarget
@@ -62,7 +74,8 @@ export default function ProductsPage() {
           {query.isLoading && <EmptyState>Cargando productos...</EmptyState>}
           {query.isError && <Feedback kind="error">No se pudieron cargar los productos.</Feedback>}
           {!query.isLoading && !query.isError && filtered.length === 0 && <EmptyState>No hay productos para este filtro.</EmptyState>}
-          {!query.isLoading && !query.isError && filtered.length > 0 && <div className="product-table"><div className="product-table-head"><span>Producto</span><span>Existencia</span><span>Precio</span>{canManage && <span>Acciones</span>}</div>{filtered.map(product => <div className="product-row" key={product.id}><div><strong>{product.name}</strong><span className="muted">{product.sku || 'Sin SKU'}{canManage && ` | Costo ${money(product.averageCost)}`}</span></div><span className={product.currentStock <= 0 ? 'stock-critical' : product.currentStock <= product.criticalStock ? 'stock-critical' : product.currentStock <= product.minimumStock ? 'stock-low' : 'stock-ok'}>{product.currentStock <= 0 ? 'Sin stock' : product.currentStock + ' unidades'}</span><strong>{money(product.salePrice)}</strong>{canManage && <div className="row-actions"><button title="Editar producto" onClick={() => setEditProduct(product)}><Pencil size={16} /></button><button title="Ajustar inventario" onClick={() => setSelected(product)}><Settings2 size={16} /></button><button title="Desactivar producto" onClick={() => setConfirmProduct(product)}><Trash2 size={16} /></button></div>}</div>)}</div>}
+          {!query.isLoading && !query.isError && filtered.length > 0 && <div className="product-table"><div className="product-table-head"><span>Producto</span><span>Existencia</span><span>Precio</span>{canManage && <span>Acciones</span>}</div>{productsPage.pageItems.map(product => <div className="product-row" key={product.id}><div><strong>{product.name}</strong><span className="muted">{product.sku || 'Sin SKU'}{canManage && ` | Costo ${money(product.averageCost)}`}</span></div><span className={product.currentStock <= 0 ? 'stock-critical' : product.currentStock <= product.criticalStock ? 'stock-critical' : product.currentStock <= product.minimumStock ? 'stock-low' : 'stock-ok'}>{product.currentStock <= 0 ? 'Sin stock' : product.currentStock + ' unidades'}</span><strong>{money(product.salePrice)}</strong>{canManage && <div className="row-actions"><button title="Editar producto" onClick={() => setEditProduct(product)}><Pencil size={16} /></button><button title="Ajustar inventario" onClick={() => setSelected(product)}><Settings2 size={16} /></button><button title="Desactivar producto" onClick={() => setConfirmProduct(product)}><Trash2 size={16} /></button></div>}</div>)}</div>}
+          <Pagination {...productsPage} label="productos" />
         </Panel>
         {canManage && <Panel className="products-panel product-form-panel">
           <SectionHeading eyebrow="NUEVO PRODUCTO" title="Agregar producto" icon={<PackagePlus size={21} />} />
@@ -76,6 +89,7 @@ export default function ProductsPage() {
   </AppLayout>
 }
 
+/** Modal para ajustar el stock de un producto con una cantidad entera (positiva entra, negativa sale) y un motivo. */
 function InventoryAdjust({ product, onClose, onSaved, onError }: { product: Product; onClose: () => void; onSaved: () => void; onError: (message: string) => void }) {
   const [quantity, setQuantity] = useState('')
   const [notes, setNotes] = useState('')
@@ -84,11 +98,14 @@ function InventoryAdjust({ product, onClose, onSaved, onError }: { product: Prod
   return <div className="modal-backdrop"><section className="modal inventory-modal"><SectionHeading eyebrow="AJUSTE CONTROLADO" title={product.name} action={<button className="icon-button" onClick={onClose} title="Cerrar">×</button>} /><p className="muted">Stock actual: {product.currentStock}. Usa valores enteros positivos para entradas y negativos para salidas.</p><label>Cantidad<input type="number" step="1" value={quantity} onChange={event => setQuantity(event.target.value)} />{invalidQuantity && <span className="field-error">La cantidad debe ser un número entero.</span>}</label><label>Motivo<input value={notes} onChange={event => setNotes(event.target.value)} /></label><div className="modal-actions"><button className="secondary-button" onClick={onClose}>Cancelar</button><button className="primary-button" disabled={!quantity || invalidQuantity || mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? 'Guardando...' : 'Confirmar ajuste'}</button></div></section></div>
 }
 
+/** Modal de confirmación antes de desactivar un producto. */
 function ConfirmDeactivate({ product, pending, onCancel, onConfirm }: { product: Product; pending: boolean; onCancel: () => void; onConfirm: () => void }) {
   return <div className="modal-backdrop"><section className="modal inventory-modal"><SectionHeading eyebrow="DESACTIVAR PRODUCTO" title={product.name} action={<button className="icon-button" onClick={onCancel} title="Cerrar">×</button>} /><p className="muted">El producto dejará de aparecer en ventas, pero conservará su historial de inventario.</p><div className="modal-actions"><button className="secondary-button" onClick={onCancel}>Cancelar</button><button className="danger-button" disabled={pending} onClick={onConfirm}>{pending ? 'Desactivando...' : 'Desactivar producto'}</button></div></section></div>
 }
 
+/** Modal con el formulario de edición del producto (precargado con sus valores actuales). */
 function ProductEdit({ product, pending, onClose, onSave }: { product: Product; pending: boolean; onClose: () => void; onSave: (value: { name: string; sku: string; unitCost: number; salePrice: number; minimumStock: number; criticalStock: number }) => void }) {
+  /** Convierte los campos del formulario a números y se los entrega a `onSave`. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)

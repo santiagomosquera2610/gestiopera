@@ -5,8 +5,15 @@ using Microsoft.Extensions.Configuration;
 
 namespace BillaresPos.Infrastructure.Notifications;
 
+/// <summary>
+/// Envío de correo por SMTP. Se usa cuando Email:Enabled es true y Email:Provider no es "Brevo".
+/// </summary>
 public sealed class SmtpEmailService(IConfiguration configuration) : IEmailService
 {
+    /// <summary>
+    /// Envía un correo de texto plano con los datos Email:SmtpHost/SmtpPort (587 por defecto)/SmtpUser/SmtpPassword/From;
+    /// SSL activo salvo que Email:EnableSsl sea false. El adjunto, si viene, se envía como PDF.
+    /// </summary>
     public async Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
     {
         var host = configuration["Email:SmtpHost"];

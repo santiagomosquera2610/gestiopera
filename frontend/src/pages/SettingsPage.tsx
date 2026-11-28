@@ -3,12 +3,19 @@ import { Pencil, Plus, Settings2 } from "lucide-react"
 import { useMutation, useQuery } from "@tanstack/react-query"
 import AppLayout from "../components/AppLayout"
 import { createBilliardTable, getTables, updateBilliardTable, getTenantBranding, updateTenantBranding } from "../api"
+import { Pagination, usePagination } from "../components/ui"
 import { useAuthStore } from "../authStore"
 import type { Table, TableKind } from "../types"
 import { getBranding, saveBranding } from "../branding"
 
+/** Formatea un valor como pesos colombianos sin decimales. */
 const money = (value: number) => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(value)
 
+/**
+ * Configuración (ruta solo para OWNER/ADMINISTRATOR). Solo el OWNER (`isOwner`) ve la sección de marca
+ * (nombre y logo del negocio). OWNER/ADMINISTRATOR (`canManage`) pueden crear mesas de billar
+ * (tarifa e incremento de cobro) o de bar (solo consumo) y editar las existentes.
+ */
 export default function SettingsPage() {
   const auth = useAuthStore((state) => state.auth)
   const [message, setMessage] = useState("")
@@ -19,14 +26,17 @@ export default function SettingsPage() {
   const [logoDataUrl, setLogoDataUrl] = useState<string | null>(initialBranding.logoDataUrl)
   const [brandingMessage, setBrandingMessage] = useState("")
   const { data: tables = [], isLoading, refetch } = useQuery({ queryKey: ["tables"], queryFn: getTables })
+  const tablesPage = usePagination(tables, 8)
   const canManage = auth?.user.roles.some((role) => role === "OWNER" || role === "ADMINISTRATOR")
   const isOwner = auth?.user.roles.includes("OWNER") ?? false
+  // Guarda los cambios de una mesa editada y recarga la lista.
   const update = useMutation({
     mutationFn: ({ id, value }: { id: string; value: { name: string; hourlyRate: number; billingIncrementMinutes: number } }) => updateBilliardTable(id, value),
     onSuccess: async () => { setEditTable(null); setMessage("Mesa actualizada correctamente"); await refetch() },
     onError: (err: Error) => setMessage(err.message)
   })
 
+  // Al entrar, trae la marca actual de la API, llena el formulario y actualiza la copia local.
   useEffect(() => {
     void getTenantBranding().then((value) => {
       setBrandName(value.name)
@@ -35,6 +45,7 @@ export default function SettingsPage() {
     }).catch(() => undefined)
   }, [])
 
+  /** Guarda nombre (o "Billar POS" si está vacío) y logo en la API y aplica la marca devuelta. */
   async function saveBrandingSettings(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     try {
@@ -48,6 +59,10 @@ export default function SettingsPage() {
     }
   }
 
+  /**
+   * Procesa el logo elegido: valida que sea imagen de máximo 5 MB, lo reduce a 256 px como máximo
+   * con un canvas y lo deja como data URL WEBP en el estado (se guarda al pulsar "Guardar identidad").
+   */
   function handleLogo(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0]
     if (!file) return
@@ -75,6 +90,7 @@ export default function SettingsPage() {
     reader.readAsDataURL(file)
   }
 
+  /** Crea una mesa nueva; las de bar se crean con tarifa 0 e incremento de 15 minutos. */
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const formElement = event.currentTarget
@@ -119,18 +135,21 @@ export default function SettingsPage() {
       </section>
       <section className="products-panel">
         <div className="panel-heading"><div><p className="eyebrow">CATÁLOGO ACTIVO</p><h2>Mesas configuradas</h2></div><strong>{tables.length}</strong></div>
-        {isLoading ? <p className="muted">Cargando mesas...</p> : <div className="settings-table-list">{tables.map((table) => <div className="settings-table-row" key={table.id}>
+        {isLoading ? <p className="muted">Cargando mesas...</p> : <div className="settings-table-list">{tablesPage.pageItems.map((table) => <div className="settings-table-row" key={table.id}>
           <div><strong>{table.name}</strong><span className="muted">{table.kind === "Regular" ? "Mesa de bar" : table.billingIncrementMinutes === 60 ? "Cobro por hora" : "Cobro cada " + table.billingIncrementMinutes + " minutos"}</span></div>
           <strong>{table.kind === "Regular" ? "Solo consumo" : `${money(table.hourlyRate)} / hora`}</strong>
           {canManage && <button className="icon-button" title="Editar mesa" onClick={() => setEditTable(table)}><Pencil size={16} /></button>}
         </div>)}</div>}
+        <Pagination {...tablesPage} label="mesas" />
       </section>
     </section>
     {editTable && <EditTable table={editTable} pending={update.isPending} onClose={() => setEditTable(null)} onSave={(value) => update.mutate({ id: editTable.id, value })} />}
   </AppLayout>
 }
 
+/** Modal para editar una mesa; los campos de tarifa e incremento solo aparecen en mesas de billar. */
 function EditTable({ table, pending, onClose, onSave }: { table: Table; pending: boolean; onClose: () => void; onSave: (value: { name: string; hourlyRate: number; billingIncrementMinutes: number }) => void }) {
+  /** Lee el formulario y entrega nombre, tarifa e incremento a `onSave`. */
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)

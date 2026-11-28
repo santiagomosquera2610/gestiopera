@@ -1,15 +1,22 @@
-import { Bell, Check, Mail, Save, Smartphone, X } from 'lucide-react'
+import { Bell, Check, Mail, Save, Search, Smartphone, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import AppLayout from '../components/AppLayout'
-import { EmptyState, Feedback, Panel, SectionHeading } from '../components/ui'
+import { EmptyState, Feedback, Pagination, Panel, SectionHeading, usePagination } from '../components/ui'
 import { getNotificationPreferences, getNotifications, markNotificationRead, registerNotificationDevice, updateNotificationPreferences } from '../api'
 import { isPushConfigured, requestPushToken } from '../firebasePush'
 import { getSaleDetails } from '../api'
 import { useAuthStore } from '../authStore'
 
+/** Formateador de fecha y hora para la bandeja y el detalle de venta. */
 const dateFormatter = new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' })
 
+/**
+ * Notificaciones (todos los roles). Bandeja con filtro todas/no leídas, botón para marcar como leída
+ * y, si la notificación es de una venta, un modal con su detalle.
+ * Solo OWNER/ADMINISTRATOR (`canManage`) ven y guardan las preferencias de aviso (modo, monto,
+ * push, WhatsApp, correo) y pueden activar los avisos push en el dispositivo.
+ */
 export default function NotificationsPage() {
   const queryClient = useQueryClient()
   const notifications = useQuery({ queryKey: ['notifications'], queryFn: () => getNotifications() })
@@ -24,11 +31,15 @@ export default function NotificationsPage() {
   const [pushMessage, setPushMessage] = useState('')
   const [filter, setFilter] = useState<'all' | 'unread'>('all')
   const [detailId, setDetailId] = useState<string | null>(null)
+  // Detalle de la venta abierta en el modal; solo se consulta cuando hay `detailId`.
   const saleDetail = useQuery({ queryKey: ['sale-detail', detailId], queryFn: () => getSaleDetails(detailId!), enabled: Boolean(detailId) })
 
+  // Copia las preferencias recibidas de la API a los campos editables del formulario.
   useEffect(() => { if (preferences.data) { setMode(preferences.data.saleNotificationMode); setAmount(String(preferences.data.saleNotificationAmount)); setPushEnabled(preferences.data.pushEnabled); setWhatsAppEnabled(preferences.data.whatsAppEnabled); setWhatsAppPhoneNumber(preferences.data.whatsAppPhoneNumber ?? ''); setEmailAddress(preferences.data.emailAddress ?? '') } }, [preferences.data])
+  // Marcar como leída refresca la bandeja y el contador de no leídas del menú.
   const markRead = useMutation({ mutationFn: markNotificationRead, onSuccess: () => { void queryClient.invalidateQueries({ queryKey: ['notifications'] }); void queryClient.invalidateQueries({ queryKey: ['notifications-unread'] }) } })
   const savePreferences = useMutation({ mutationFn: updateNotificationPreferences, onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['notification-preferences'] }) })
+  // Activa push: obtiene el token FCM, usa (o crea) un id de dispositivo en localStorage y lo registra en la API.
   const enablePush = useMutation({
     mutationFn: async () => {
       const token = await requestPushToken()
@@ -43,6 +54,11 @@ export default function NotificationsPage() {
   const items = notifications.data ?? []
   const unread = useMemo(() => items.filter(item => !item.readAt).length, [items])
   const visible = filter === 'unread' ? items.filter(item => !item.readAt) : items
+  // Búsqueda en título y texto, sin distinguir mayúsculas ni tildes (ej. "compra", "poker", "venta #120").
+  const [search, setSearch] = useState('')
+  const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+  const searched = search.trim() ? visible.filter(item => normalize(`${item.title} ${item.body}`).includes(normalize(search.trim()))) : visible
+  const notificationsPage = usePagination(searched, 10, `${filter}|${search}`)
 
   return <AppLayout eyebrow="SUPERVISIÓN" title="Notificaciones" actions={<button className="secondary-button" onClick={() => void notifications.refetch()}><Bell size={16} />Actualizar</button>}>
     <section className="content notification-content">
@@ -63,10 +79,12 @@ export default function NotificationsPage() {
       </Panel>}
       <Panel>
         <SectionHeading eyebrow="BANDEJA" title="Actividad reciente" action={<div className="notification-filter"><button className={filter === 'all' ? 'filter-button active' : 'filter-button'} onClick={() => setFilter('all')}>Todas ({items.length})</button><button className={filter === 'unread' ? 'filter-button active' : 'filter-button'} onClick={() => setFilter('unread')}>No leídas ({unread})</button></div>} />
+        <label className="list-search"><Search size={16} aria-hidden="true" /><input type="search" value={search} placeholder="Buscar notificaciones (ej. compra, Poker, venta #120)" aria-label="Buscar notificaciones" onChange={event => setSearch(event.target.value)} />{search.trim() && <span className="list-search-count">{searched.length} {searched.length === 1 ? 'resultado' : 'resultados'}</span>}</label>
         {notifications.isLoading && <EmptyState>Cargando notificaciones...</EmptyState>}
         {notifications.isError && <Feedback kind="error">{(notifications.error as Error).message}</Feedback>}
-        {!notifications.isLoading && !notifications.isError && visible.length === 0 && <EmptyState>No hay notificaciones en este filtro.</EmptyState>}
-        <div className="notification-list notification-list-scroll">{visible.map(notification => <article className={notification.readAt ? 'notification-item read' : 'notification-item'} key={notification.id}><div className="notification-icon"><Bell size={18} /></div><div className="notification-content"><strong>{notification.title}</strong><p>{notification.body}</p><time>{dateFormatter.format(new Date(notification.createdAt))}</time></div><div className="notification-actions">{notification.referenceType === 'Sale' && notification.referenceId && <button className="secondary-button notification-detail" onClick={() => setDetailId(notification.referenceId!)}>Detalle</button>}{!notification.readAt && <button className="secondary-button notification-read" disabled={markRead.isPending} onClick={() => markRead.mutate(notification.id)} title="Marcar como leída"><Check size={16} />Leída</button>}</div></article>)}</div>
+        {!notifications.isLoading && !notifications.isError && searched.length === 0 && <EmptyState>{search.trim() ? `No hay notificaciones que coincidan con “${search.trim()}”.` : 'No hay notificaciones en este filtro.'}</EmptyState>}
+        <div className="notification-list notification-list-scroll">{notificationsPage.pageItems.map(notification => <article className={notification.readAt ? 'notification-item read' : 'notification-item'} key={notification.id}><div className="notification-icon"><Bell size={18} /></div><div className="notification-content"><strong>{notification.title}</strong><p>{notification.body}</p><time>{dateFormatter.format(new Date(notification.createdAt))}</time></div><div className="notification-actions">{notification.referenceType === 'Sale' && notification.referenceId && <button className="secondary-button notification-detail" onClick={() => setDetailId(notification.referenceId!)}>Detalle</button>}{!notification.readAt && <button className="secondary-button notification-read" disabled={markRead.isPending} onClick={() => markRead.mutate(notification.id)} title="Marcar como leída"><Check size={16} />Leída</button>}</div></article>)}</div>
+        <Pagination {...notificationsPage} label="notificaciones" />
       </Panel>
     </section>
     {detailId && saleDetail.data && <div className="modal-backdrop" role="presentation" onClick={() => setDetailId(null)}>

@@ -7,8 +7,23 @@ using Microsoft.Extensions.Configuration;
 
 namespace BillaresPos.Api.Notifications;
 
+/// <summary>
+/// Servicio que crea las notificaciones dirigidas a los propietarios (rol OWNER) de un negocio,
+/// una por cada canal habilitado según sus preferencias.
+/// </summary>
 public sealed class NotificationService(AppDbContext dbContext, IConfiguration configuration)
 {
+    /// <summary>
+    /// Crea (sin guardar) las notificaciones para los propietarios activos del negocio que deban recibir este tipo:
+    /// siempre InApp; Push si tiene dispositivos activos y no lo desactivó; Email si Email:Enabled y hay correo
+    /// (de preferencias o del usuario); WhatsApp si el tipo lo permite y lo tiene habilitado con número.
+    /// </summary>
+    /// <remarks>
+    /// Solo agrega las entidades al DbContext: quien llama debe ejecutar SaveChangesAsync y encolar la entrega
+    /// (<see cref="Jobs.NotificationJobs.DeliverAsync"/>) de los ids devueltos.
+    /// </remarks>
+    /// <param name="saleAmount">Valor de la venta, usado para el modo "notificar solo ventas por encima de un monto".</param>
+    /// <returns>Ids de todas las notificaciones creadas (todos los canales).</returns>
     public async Task<IReadOnlyList<Guid>> CreateForOwnersAsync(
         Guid tenantId, NotificationType type, string title, string body, string referenceType,
         Guid referenceId, DateTimeOffset createdAt, decimal? saleAmount, CancellationToken cancellationToken)
@@ -48,6 +63,11 @@ public sealed class NotificationService(AppDbContext dbContext, IConfiguration c
         return notifications.Select(x => x.Id).ToList();
     }
 
+    /// <summary>
+    /// Decide si un propietario recibe la notificación. Solo filtra las de venta completada según su modo:
+    /// Never = nunca, AboveAmount = si la venta alcanza el monto configurado, cualquier otro = siempre.
+    /// Sin preferencias guardadas, o para otros tipos, siempre la recibe.
+    /// </summary>
     private static bool ShouldReceive(NotificationType type, decimal? saleAmount, NotificationPreference? preference)
     {
         if (type != NotificationType.SaleCompleted || preference is null) return true;
@@ -59,6 +79,9 @@ public sealed class NotificationService(AppDbContext dbContext, IConfiguration c
         };
     }
 
+    /// <summary>
+    /// Construye una entidad Notification en estado Pending para el destinatario y canal indicados.
+    /// </summary>
     private static Notification CreateNotification(
         Guid tenantId, Guid recipientUserId, NotificationChannel channel, NotificationType type,
         string title, string body, string referenceType, Guid referenceId, DateTimeOffset createdAt) => new()

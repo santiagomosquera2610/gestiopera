@@ -5,13 +5,22 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BillaresPos.Api.Notifications;
 
+/// <summary>
+/// Endpoints HTTP de configuración de notificaciones: preferencias del usuario y registro de dispositivos push.
+/// </summary>
 public static class NotificationSettingsEndpoints
 {
+    /// <summary>
+    /// Registra /api/notification-preferences (política "AdministratorOrOwner") y
+    /// /api/notification-devices (política "CashierOrAbove").
+    /// </summary>
     public static void MapNotificationSettingsEndpoints(this WebApplication app)
     {
         var preferences = app.MapGroup("/api/notification-preferences")
             .RequireAuthorization("AdministratorOrOwner");
 
+        // GET /api/notification-preferences: preferencias del usuario actual; si no tiene, devuelve los valores por defecto
+        // (todas las ventas, push activo, WhatsApp inactivo, sin teléfono ni correo). Solo lectura.
         preferences.MapGet("", async (AppDbContext db, ICurrentUser user, ICurrentTenant tenant, CancellationToken ct) =>
         {
             var preference = await db.NotificationPreferences.AsNoTracking()
@@ -21,6 +30,8 @@ public static class NotificationSettingsEndpoints
                 : new NotificationPreferenceResponse(preference.SaleNotificationMode, preference.SaleNotificationAmount, preference.PushEnabled, preference.WhatsAppEnabled, preference.WhatsAppPhoneNumber, preference.EmailAddress));
         });
 
+        // PUT /api/notification-preferences: crea o actualiza (upsert) las preferencias del usuario actual.
+        // Rechaza con 400 si no hay negocio/usuario o el monto es negativo. Teléfono y correo vacíos quedan en null.
         preferences.MapPut("", async (
             UpdateNotificationPreferenceRequest request,
             AppDbContext db,
@@ -59,6 +70,8 @@ public static class NotificationSettingsEndpoints
         var devices = app.MapGroup("/api/notification-devices")
             .RequireAuthorization("CashierOrAbove");
 
+        // POST /api/notification-devices: registra o actualiza el token push de un dispositivo (por DeviceId) del usuario.
+        // Token y DeviceId son obligatorios (400 si faltan); la plataforma por defecto es "web". Lo deja activo.
         devices.MapPost("", async (
             RegisterPushDeviceRequest request,
             AppDbContext db,
@@ -92,6 +105,7 @@ public static class NotificationSettingsEndpoints
             return Results.Ok(new { device.Id, device.DeviceId, device.Platform, device.IsActive });
         });
 
+        // DELETE /api/notification-devices/{deviceId}: desactiva (no borra) el dispositivo push del usuario. 404 si no existe.
         devices.MapDelete("/{deviceId}", async (
             string deviceId,
             AppDbContext db,
@@ -109,6 +123,10 @@ public static class NotificationSettingsEndpoints
     }
 }
 
+/// <summary>
+/// Solicitud para guardar las preferencias de notificación: modo de aviso de ventas y monto mínimo,
+/// push, WhatsApp (con su número) y correo alternativo.
+/// </summary>
 public sealed record UpdateNotificationPreferenceRequest(
     SaleNotificationMode SaleNotificationMode,
     decimal SaleNotificationAmount,
@@ -117,6 +135,9 @@ public sealed record UpdateNotificationPreferenceRequest(
     string? WhatsAppPhoneNumber,
     string? EmailAddress);
 
+/// <summary>
+/// Preferencias de notificación vigentes del usuario.
+/// </summary>
 public sealed record NotificationPreferenceResponse(
     SaleNotificationMode SaleNotificationMode,
     decimal SaleNotificationAmount,
@@ -125,4 +146,7 @@ public sealed record NotificationPreferenceResponse(
     string? WhatsAppPhoneNumber,
     string? EmailAddress);
 
+/// <summary>
+/// Solicitud para registrar el token push de un dispositivo: token, identificador del dispositivo y plataforma opcional.
+/// </summary>
 public sealed record RegisterPushDeviceRequest(string Token, string DeviceId, string? Platform);

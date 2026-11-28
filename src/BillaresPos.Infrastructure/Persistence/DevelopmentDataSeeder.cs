@@ -8,16 +8,25 @@ using Microsoft.Extensions.Logging;
 
 namespace BillaresPos.Infrastructure.Persistence;
 
+/// <summary>
+/// Datos de arranque para desarrollo: aplica migraciones, crea los roles, el negocio "billar-demo",
+/// cuatro mesas de billar y un usuario dueño de prueba. Es idempotente: solo crea lo que falta.
+/// </summary>
 public sealed class DevelopmentDataSeeder(
     AppDbContext dbContext,
     RoleManager<IdentityRole<Guid>> roleManager,
     UserManager<ApplicationUser> userManager,
     ILogger<DevelopmentDataSeeder> logger)
 {
+    /// <summary>
+    /// Ejecuta la siembra completa. Usa IgnoreQueryFilters porque al arrancar no hay tenant resuelto
+    /// y el filtro multi-tenant ocultaría todo.
+    /// </summary>
     public async Task SeedAsync(CancellationToken cancellationToken = default)
     {
         await dbContext.Database.MigrateAsync(cancellationToken);
 
+        // Crea los roles OWNER, ADMINISTRATOR y CASHIER si no existen.
         foreach (var role in RoleNames.All)
         {
             if (!await roleManager.RoleExistsAsync(role))
@@ -42,6 +51,7 @@ public sealed class DevelopmentDataSeeder(
             await dbContext.SaveChangesAsync(cancellationToken);
         }
 
+        // Si el negocio demo no tiene mesas, crea "Mesa 1" a "Mesa 4" a 20.000 la hora con fracción de 15 minutos.
         var tableCount = await dbContext.BilliardTables.IgnoreQueryFilters().CountAsync(x => x.TenantId == tenant.Id, cancellationToken);
         if (tableCount == 0)
         {
@@ -59,6 +69,7 @@ public sealed class DevelopmentDataSeeder(
             logger.LogInformation("Seeded four billiard tables for tenant {TenantSlug}", tenant.Slug);
         }
 
+        // Usuario dueño de prueba con rol OWNER (credenciales fijas, solo para desarrollo).
         const string email = "owner@billar-demo.local";
         var owner = await dbContext.Users.IgnoreQueryFilters().FirstOrDefaultAsync(x => x.TenantId == tenant.Id && x.NormalizedEmail == email.ToUpperInvariant(), cancellationToken);
         if (owner is null)
@@ -82,6 +93,9 @@ public sealed class DevelopmentDataSeeder(
         }
     }
 
+    /// <summary>
+    /// Lanza InvalidOperationException con los errores de Identity si la operación no tuvo éxito.
+    /// </summary>
     private static void ThrowIfFailed(IdentityResult result, string operation)
     {
         if (!result.Succeeded)

@@ -2,6 +2,9 @@ using BillaresPos.Domain.Common;
 
 namespace BillaresPos.Domain.Products;
 
+/// <summary>
+/// Categoría para agrupar productos (por ejemplo cervezas, gaseosas, snacks).
+/// </summary>
 public sealed class ProductCategory : ITenantOwned
 {
     public Guid Id { get; set; }

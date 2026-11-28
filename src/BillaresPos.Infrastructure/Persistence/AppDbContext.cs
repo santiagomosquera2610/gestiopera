@@ -18,6 +18,10 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BillaresPos.Infrastructure.Persistence;
 
+/// <summary>
+/// Contexto de EF Core (PostgreSQL, esquema "app") que incluye las tablas de ASP.NET Identity y todas las del negocio.
+/// Aplica el filtro por tenant actual, rellena fechas de creación/actualización y genera auditoría automática al guardar.
+/// </summary>
 public sealed class AppDbContext(
     DbContextOptions<AppDbContext> options,
     ICurrentTenant currentTenant,
@@ -47,12 +51,18 @@ public sealed class AppDbContext(
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
     public DbSet<PushDeviceToken> PushDeviceTokens => Set<PushDeviceToken>();
 
+    /// <summary>
+    /// Configura el modelo: nombres de tablas en snake_case, longitudes y precisión decimal, enums guardados como texto,
+    /// índices, relaciones y, en cada entidad del negocio, un filtro global que solo deja ver filas del tenant actual
+    /// (si no hay tenant resuelto, el filtro no devuelve nada).
+    /// </summary>
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
 
         builder.HasDefaultSchema("app");
 
+        // Tenant no lleva filtro: es la tabla raíz y se consulta sin restricción de negocio.
         builder.Entity<Tenant>(entity =>
         {
             entity.ToTable("tenants");
@@ -77,6 +87,7 @@ public sealed class AppDbContext(
             entity.HasIndex(x => new { x.TenantId, x.CreatedAt });
             entity.HasIndex(x => new { x.TenantId, x.EntityType, x.EntityId });
             entity.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+            // Filtro multi-tenant: este mismo patrón se repite en todas las entidades del negocio.
             entity.HasQueryFilter(x => currentTenant.TenantId != null && x.TenantId == currentTenant.TenantId);
         });
         builder.Entity<GeneratedDocument>(entity =>
@@ -112,6 +123,7 @@ public sealed class AppDbContext(
             entity.HasQueryFilter(x => currentTenant.TenantId != null && x.TenantId == currentTenant.TenantId);
         });
 
+        // Usuarios de Identity: el correo es único por negocio (no global) y también se filtran por tenant.
         builder.Entity<ApplicationUser>(entity =>
         {
             entity.ToTable("users");
@@ -121,6 +133,7 @@ public sealed class AppDbContext(
             entity.HasQueryFilter(x => currentTenant.TenantId != null && x.TenantId == currentTenant.TenantId);
         });
 
+        // Renombra las tablas estándar de Identity a nombres en snake_case.
         builder.Entity<IdentityRole<Guid>>(entity => entity.ToTable("roles"));
         builder.Entity<IdentityUserRole<Guid>>(entity => entity.ToTable("user_roles"));
         builder.Entity<IdentityUserClaim<Guid>>(entity => entity.ToTable("user_claims"));
@@ -160,6 +173,7 @@ public sealed class AppDbContext(
             entity.Property(x => x.CurrentStock).HasPrecision(18, 3);
             entity.Property(x => x.MinimumStock).HasPrecision(18, 3);
             entity.Property(x => x.CriticalStock).HasPrecision(18, 3);
+            // El SKU es único por negocio solo cuando viene informado (índice parcial).
             entity.HasIndex(x => new { x.TenantId, x.Sku }).IsUnique().HasFilter("\"Sku\" IS NOT NULL");
             entity.HasIndex(x => new { x.TenantId, x.Name });
             entity.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
@@ -244,6 +258,7 @@ public sealed class AppDbContext(
             entity.Property(x => x.Notes).HasMaxLength(500);
 
             entity.Property(x => x.CancellationReason).HasMaxLength(500);
+            // El consecutivo de venta no se puede repetir dentro del mismo negocio.
             entity.HasIndex(x => new { x.TenantId, x.SequentialNumber }).IsUnique();
             entity.HasIndex(x => new { x.TenantId, x.CreatedAt });
             entity.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
@@ -327,6 +342,7 @@ public sealed class AppDbContext(
             entity.HasIndex(x => new { x.TenantId, x.CreatedAt });
             entity.HasIndex(x => new { x.TenantId, x.CashShiftId });
             entity.HasOne<Tenant>().WithMany().HasForeignKey(x => x.TenantId).OnDelete(DeleteBehavior.Restrict);
+            // Si se borra el turno de caja, el gasto se conserva con CashShiftId en null.
             entity.HasOne<CashShift>().WithMany().HasForeignKey(x => x.CashShiftId).OnDelete(DeleteBehavior.SetNull);
             entity.HasQueryFilter(x => currentTenant.TenantId != null && x.TenantId == currentTenant.TenantId);
         });
@@ -347,12 +363,17 @@ public sealed class AppDbContext(
         });
 
     }
+    /// <summary>
+    /// Recorre las entidades nuevas o modificadas y agrega un AuditLog por cada una que corresponda a una acción
+    /// auditable (ver ResolveAuditAction). Solo audita si hay tenant y usuario actuales, y solo entidades del tenant actual.
+    /// </summary>
     private void AddAutomaticAuditLogs(DateTimeOffset now)
     {
         if (currentTenant.TenantId is null || currentUser.UserId is null)
             return;
 
         ChangeTracker.DetectChanges();
+        // Se materializa con ToList porque dentro del ciclo se agregan nuevos AuditLog al ChangeTracker.
         foreach (var entry in ChangeTracker.Entries().Where(x => x.State is EntityState.Added or EntityState.Modified).ToList())
         {
             var action = ResolveAuditAction(entry);
@@ -362,6 +383,8 @@ public sealed class AppDbContext(
             if (entry.Entity is not ITenantOwned tenantOwned || tenantOwned.TenantId != currentTenant.TenantId.Value)
                 continue;
 
+            // En ediciones guarda valores originales y actuales solo de las propiedades modificadas;
+            // en altas no hay valores anteriores y se guardan todas las propiedades.
             var oldValues = entry.State == EntityState.Modified
                 ? entry.Properties.Where(x => x.IsModified).ToDictionary(x => x.Metadata.Name, x => x.OriginalValue)
                 : null;
@@ -384,6 +407,11 @@ public sealed class AppDbContext(
         }
     }
 
+    /// <summary>
+    /// Decide qué código de auditoría corresponde al cambio: venta creada/anulada, compra creada, movimiento de inventario,
+    /// cambio de precio de producto, gasto creado, turno de caja abierto/cerrado y sesión de billar iniciada/cerrada.
+    /// Devuelve null si el cambio no se audita.
+    /// </summary>
     private static string? ResolveAuditAction(Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry entry)
     {
         var type = entry.Metadata.ClrType;
@@ -412,6 +440,10 @@ public sealed class AppDbContext(
         }
         return null;
     }
+    /// <summary>
+    /// Antes de guardar asigna CreatedAt/UpdatedAt según el reloj (Tenant, usuarios, categorías, productos;
+    /// CreatedAt en movimientos, gastos y compras) y agrega la auditoría automática. Solo cubre la versión asíncrona.
+    /// </summary>
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         var now = clock.UtcNow;
@@ -468,6 +500,7 @@ public sealed class AppDbContext(
             }
         }
 
+        // Movimientos y gastos: solo se pone CreatedAt si el código no lo asignó ya.
         foreach (var entry in ChangeTracker.Entries<InventoryMovement>())
         {
             if (entry.State == EntityState.Added && entry.Entity.CreatedAt == default)
@@ -482,6 +515,7 @@ public sealed class AppDbContext(
         }
 
         AddAutomaticAuditLogs(now);
+        // Las compras nuevas siempre toman la hora del reloj, sobrescribiendo cualquier valor previo.
         foreach (var entry in ChangeTracker.Entries<Purchase>())
         {
             if (entry.State == EntityState.Added)

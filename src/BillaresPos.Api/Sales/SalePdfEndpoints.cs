@@ -7,8 +7,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BillaresPos.Api.Sales;
 
+/// <summary>
+/// Endpoint HTTP para descargar el comprobante PDF de una venta.
+/// </summary>
 public static class SalePdfEndpoints
 {
+    /// <summary>
+    /// Registra GET /api/sales/{id}/receipt con la política "CashierOrAbove"; responde application/pdf.
+    /// </summary>
     public static void MapSalePdfEndpoints(this WebApplication app)
     {
         app.MapGet("/api/sales/{id:guid}/receipt", GetReceiptAsync)
@@ -17,6 +23,14 @@ public static class SalePdfEndpoints
             .Produces(200, contentType: "application/pdf");
     }
 
+    /// <summary>
+    /// Genera al vuelo el comprobante PDF de una venta del negocio actual.
+    /// </summary>
+    /// <remarks>
+    /// GET /api/sales/{id}/receipt. Política "CashierOrAbove". Solo lectura; 404 si la venta no existe (o es de otro negocio).
+    /// Usa la zona horaria del negocio para las fechas e incluye mesa e inicio/fin si la venta viene de una sesión
+    /// de billar. No usa el PDF guardado por el job; lo regenera. Archivo: comprobante-venta-{número}.pdf.
+    /// </remarks>
     private static async Task<IResult> GetReceiptAsync(
         Guid id,
         AppDbContext db,
@@ -60,6 +74,9 @@ public static class SalePdfEndpoints
         return Results.File(bytes, "application/pdf", $"comprobante-venta-{sale.SequentialNumber}.pdf");
     }
 
+    /// <summary>
+    /// Devuelve el nombre en español del medio de pago para mostrarlo en el comprobante.
+    /// </summary>
     private static string PaymentName(Domain.Sales.PaymentMethod method) => method switch
     {
         Domain.Sales.PaymentMethod.Cash => "Efectivo",
@@ -70,6 +87,9 @@ public static class SalePdfEndpoints
         _ => "Otro"
     };
 
+    /// <summary>
+    /// Busca la zona horaria por id; si "America/Bogota" no existe en el sistema (Windows), usa "SA Pacific Standard Time".
+    /// </summary>
     private static TimeZoneInfo FindTimeZone(string id)
     {
         try { return TimeZoneInfo.FindSystemTimeZoneById(id); }

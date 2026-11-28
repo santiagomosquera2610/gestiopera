@@ -3,8 +3,12 @@ using Microsoft.Extensions.Logging;
 
 namespace BillaresPos.Infrastructure.Notifications;
 
+/// <summary>
+/// Push simulado para desarrollo. Se registra cuando Firebase:Enabled es false: no envía nada, solo escribe en el log.
+/// </summary>
 public sealed class FakePushNotificationService(ILogger<FakePushNotificationService> logger) : IPushNotificationService
 {
+    /// <summary>Registra en el log cuántos dispositivos, el título y las claves de datos.</summary>
     public Task SendAsync(
         IReadOnlyCollection<string> deviceTokens,
         string title,

@@ -6,8 +6,21 @@ using Microsoft.Extensions.Configuration;
 
 namespace BillaresPos.Api.Jobs;
 
+/// <summary>
+/// Job de Hangfire que entrega una notificación por su canal externo (push, correo o WhatsApp).
+/// </summary>
 public sealed class NotificationJobs(IServiceScopeFactory scopeFactory, IConfiguration configuration)
 {
+    /// <summary>
+    /// Envía la notificación indicada según su canal y la marca como Sent; si ya estaba enviada o no existe, no hace nada.
+    /// Push: a todos los tokens activos del destinatario. Email: al correo de preferencias o, si no hay, al del usuario,
+    /// adjuntando el recibo PDF si Email:SendReceipt está activo y ya fue generado. WhatsApp: documento PDF del recibo
+    /// (si WhatsApp:SendReceipt está activo) o mensaje de texto/plantilla según WhatsApp:MessageType.
+    /// </summary>
+    /// <remarks>
+    /// Si falla, guarda Status = Failed y el error (máx. 2000 caracteres) y relanza la excepción para que Hangfire reintente.
+    /// Los canales no contemplados (p. ej. InApp) simplemente quedan como Sent.
+    /// </remarks>
     public async Task DeliverAsync(Guid notificationId)
     {
         await using var scope = scopeFactory.CreateAsyncScope();

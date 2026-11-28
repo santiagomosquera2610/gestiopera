@@ -8,8 +8,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BillaresPos.Api.Reports;
 
+/// <summary>
+/// Endpoint HTTP de reportes con KPIs y el cálculo de métricas reutilizado por los PDF y los jobs.
+/// </summary>
 public static class ReportEndpoints
 {
+    /// <summary>
+    /// Registra GET /api/reports con la política "AdministratorOrOwner".
+    /// </summary>
     public static void MapReportEndpoints(this WebApplication app)
     {
         app.MapGet("/api/reports", GetAsync)
@@ -17,6 +23,14 @@ public static class ReportEndpoints
             .WithTags("Reports");
     }
 
+    /// <summary>
+    /// Calcula el reporte del rango [from, to] y del periodo anterior de la misma duración.
+    /// </summary>
+    /// <remarks>
+    /// GET /api/reports?from=&amp;to=. Política "AdministratorOrOwner". Solo lectura; 401 si no hay negocio resuelto.
+    /// Si faltan fechas, to = hoy (hora local del negocio) y from = to. Valida from &lt;= to y un rango máximo de 367 días.
+    /// Es público porque ReportPdfEndpoints lo reutiliza. Devuelve un <see cref="ReportResponse"/>.
+    /// </remarks>
     public static async Task<IResult> GetAsync(
         DateOnly? from,
         DateOnly? to,
@@ -50,6 +64,15 @@ public static class ReportEndpoints
         return Results.Ok(new ReportResponse(currentFrom, currentTo, previousFrom, previousTo, current, previous));
     }
 
+    /// <summary>
+    /// Calcula todas las métricas de un negocio entre las fechas locales from y to (inclusive), ignorando los filtros
+    /// globales y filtrando explícitamente por tenantId (para poder usarse desde jobs sin usuario autenticado).
+    /// </summary>
+    /// <remarks>
+    /// Considera solo ventas Completed para los montos; las Cancelled solo se cuentan. Las horas de billar salen de las
+    /// sesiones de mesas tipo Billiard que se cruzan con el rango, recortadas a sus límites y descontando pausas.
+    /// Los productos se limitan al top 20 por ingreso. Todos los montos se redondean a 2 decimales.
+    /// </remarks>
     public static async Task<ReportMetrics> BuildMetricsAsync(AppDbContext db, Guid tenantId, DateOnly from, DateOnly to, TimeZoneInfo timeZone, CancellationToken ct)
     {
         var (utcStart, utcEnd) = UtcRange(from, to, timeZone);
@@ -125,6 +148,7 @@ public static class ReportEndpoints
         var billiardSessions = allSessions
             .Where(x => x.StartedAtUtc < utcEnd && (x.EndedAtUtc ?? utcEnd) >= utcStart)
             .ToList();
+        // Horas de una sesión dentro del rango: se recorta inicio/fin a los límites y se resta todo el tiempo pausado.
         decimal SessionHours(BilliardSession x)
         {
             var start = x.StartedAtUtc < utcStart ? utcStart : x.StartedAtUtc;
@@ -150,6 +174,10 @@ public static class ReportEndpoints
             Round(cashPayments), Round(electronicPayments), decimal.Round(billiardHours, 2),
             sales.Count, cancelledSales, paymentRows, salesByDay, salesByEmployee, productRows, salesByHour, billiardByTable);
     }
+    /// <summary>
+    /// Convierte el rango de fechas locales [from, to] en un intervalo UTC semiabierto:
+    /// desde la medianoche local de from hasta la medianoche local del día siguiente a to.
+    /// </summary>
     private static (DateTimeOffset Start, DateTimeOffset End) UtcRange(DateOnly from, DateOnly to, TimeZoneInfo timeZone)
     {
         var localStart = from.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified);
@@ -158,8 +186,14 @@ public static class ReportEndpoints
             new DateTimeOffset(TimeZoneInfo.ConvertTimeToUtc(localEnd, timeZone)));
     }
 
+    /// <summary>
+    /// Redondea un valor monetario a 2 decimales (redondeo bancario por defecto de decimal.Round).
+    /// </summary>
     private static decimal Round(decimal value) => decimal.Round(value, 2);
 
+    /// <summary>
+    /// Busca la zona horaria por id; si "America/Bogota" no existe en el sistema (Windows), usa "SA Pacific Standard Time".
+    /// </summary>
     private static TimeZoneInfo FindTimeZone(string id)
     {
         try { return TimeZoneInfo.FindSystemTimeZoneById(id); }

@@ -11,8 +11,14 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace BillaresPos.Infrastructure;
 
+/// <summary>
+/// Registro de los servicios de la capa de infraestructura en el contenedor de dependencias.
+/// </summary>
 public static class DependencyInjection
 {
+    /// <summary>
+    /// Registra AppDbContext sobre PostgreSQL (Npgsql) usando la cadena de conexión "DefaultConnection".
+    /// </summary>
     public static IServiceCollection AddPostgresPersistence(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddDbContext<AppDbContext>(options =>
@@ -20,14 +26,20 @@ public static class DependencyInjection
         return services;
     }
 
+    /// <summary>
+    /// Registra reloj, generador de PDF, servicios de notificación (reales o falsos según configuración)
+    /// e ASP.NET Identity con la política de contraseñas y bloqueo de cuentas.
+    /// </summary>
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<IPdfService, QuestPdfService>();
+        // Push: Firebase real si Firebase:Enabled=true; si no, una implementación falsa que solo escribe en el log.
         if (bool.Parse(configuration["Firebase:Enabled"] ?? "false"))
             services.AddSingleton<IPushNotificationService, FirebasePushNotificationService>();
         else
             services.AddSingleton<IPushNotificationService, FakePushNotificationService>();
+        // Correo: con Email:Enabled=true usa Brevo (Email:Provider=Brevo) o SMTP; si está apagado, el servicio deshabilitado.
         if (bool.Parse(configuration["Email:Enabled"] ?? "false"))
         {
             if (string.Equals(configuration["Email:Provider"], "Brevo", StringComparison.OrdinalIgnoreCase))
@@ -40,6 +52,7 @@ public static class DependencyInjection
         }
         else
             services.AddSingleton<IEmailService, DisabledEmailService>();
+        // WhatsApp: Meta Cloud API si WhatsApp:Enabled=true; si no, implementación falsa que solo escribe en el log.
         if (bool.Parse(configuration["WhatsApp:Enabled"] ?? "false"))
             services.AddSingleton<IWhatsAppService>(serviceProvider => new MetaWhatsAppService(
                 new HttpClient(),
@@ -47,6 +60,8 @@ public static class DependencyInjection
                 serviceProvider.GetRequiredService<Microsoft.Extensions.Logging.ILogger<MetaWhatsAppService>>()));
         else
             services.AddSingleton<IWhatsAppService, FakeWhatsAppService>();
+        // Identity: contraseña de 10+ caracteres con mayúscula, minúscula, dígito y símbolo; el correo no es único
+        // globalmente (lo es por negocio vía índice); bloqueo de 10 minutos tras 5 intentos fallidos.
         services
             .AddIdentityCore<ApplicationUser>(options =>
             {

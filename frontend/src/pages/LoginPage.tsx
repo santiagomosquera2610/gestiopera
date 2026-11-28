@@ -3,6 +3,10 @@ import { LogIn, ShieldCheck } from 'lucide-react'
 import { login } from '../api'
 import { useAuthStore } from '../authStore'
 
+/**
+ * Pantalla de inicio de sesión con correo y contraseña. Pública (si ya hay sesión, App redirige a /tables).
+ * Al ingresar correctamente guarda la sesión en el store y la app navega sola.
+ */
 export default function LoginPage() {
   const setAuth = useAuthStore((state) => state.setAuth)
   const [email, setEmail] = useState('')
@@ -10,6 +14,7 @@ export default function LoginPage() {
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
 
+  /** Envía las credenciales a la API y muestra el mensaje de error que devuelva. */
   async function submit(event: FormEvent) {
     event.preventDefault(); setError(''); setLoading(true)
     try { setAuth(await login(email, password)) }

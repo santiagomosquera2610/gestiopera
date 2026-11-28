@@ -1,5 +1,9 @@
 ﻿namespace BillaresPos.Api.Auth;
 
+/// <summary>
+/// Configuración de los tokens JWT, leída de la sección "Jwt" del appsettings:
+/// emisor, audiencia, llave de firma y duración del access token (minutos) y del refresh token (días).
+/// </summary>
 public sealed class JwtOptions
 {
     public const string SectionName = "Jwt";

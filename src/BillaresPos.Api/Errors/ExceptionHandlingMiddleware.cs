@@ -4,8 +4,17 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace BillaresPos.Api.Errors;
 
+/// <summary>
+/// Middleware global de errores: captura las excepciones del pipeline y las convierte en respuestas
+/// application/problem+json (ValidationProblemDetails) con mensajes en español.
+/// </summary>
 public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<ExceptionHandlingMiddleware> logger, IHostEnvironment environment)
 {
+    /// <summary>
+    /// Ejecuta el resto del pipeline y traduce las excepciones a códigos HTTP:
+    /// ValidationException de FluentValidation y BadHttpRequestException a 400, ValidationAppException y AppException
+    /// a su propio StatusCode, y cualquier otra a 500 (con el detalle completo solo en Development/Testing).
+    /// </summary>
     public async Task InvokeAsync(HttpContext context)
     {
         try
@@ -38,6 +47,10 @@ public sealed class ExceptionHandlingMiddleware(RequestDelegate next, ILogger<Ex
         }
     }
 
+    /// <summary>
+    /// Escribe en la respuesta un ValidationProblemDetails con el estado, título, detalle, la ruta como Instance
+    /// y, si se envían, los errores por campo.
+    /// </summary>
     private static Task WriteProblemAsync(HttpContext context, int status, string title, string detail, IReadOnlyDictionary<string, string[]>? errors = null)
     {
         context.Response.StatusCode = status;

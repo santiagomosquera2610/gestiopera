@@ -7,11 +7,18 @@ using Microsoft.Extensions.Logging;
 
 namespace BillaresPos.Infrastructure.Notifications;
 
+/// <summary>
+/// Push real con Firebase Cloud Messaging. Se registra cuando Firebase:Enabled es true.
+/// </summary>
 public sealed class FirebasePushNotificationService : IPushNotificationService
 {
     private readonly FirebaseMessaging messaging;
     private readonly ILogger<FirebasePushNotificationService> logger;
 
+    /// <summary>
+    /// Inicializa la app de Firebase (o reutiliza la existente) con las credenciales por defecto de Google
+    /// y Firebase:ProjectId, que es obligatorio.
+    /// </summary>
     public FirebasePushNotificationService(
         IConfiguration configuration,
         ILogger<FirebasePushNotificationService> logger)
@@ -31,6 +38,10 @@ public sealed class FirebasePushNotificationService : IPushNotificationService
         messaging = FirebaseMessaging.GetMessaging(app);
     }
 
+    /// <summary>
+    /// Envía un mensaje por token en lotes de 500 (límite de FCM). Si algún envío del lote falla,
+    /// lanza InvalidOperationException con los errores y no procesa los lotes siguientes.
+    /// </summary>
     public async Task SendAsync(
         IReadOnlyCollection<string> deviceTokens,
         string title,

@@ -3,12 +3,19 @@ import { Minus, Plus, RefreshCw, ShoppingCart, Trash2 } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import AppLayout from '../components/AppLayout'
 import { createSale, downloadSaleReceipt, getProducts } from '../api'
-import { EmptyState, Feedback, Panel, SectionHeading } from '../components/ui'
+import { EmptyState, Feedback, Pagination, Panel, SectionHeading, usePagination } from '../components/ui'
 import type { Product } from '../types'
 
+/** Línea del carrito: el producto completo más la cantidad elegida. */
 type CartLine = Product & { quantity: number }
+/** Formatea un valor como pesos colombianos sin decimales. */
 const money = (value: number) => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(value)
 
+/**
+ * Punto de venta de barra (todos los roles). A la izquierda el catálogo de productos activos con buscador;
+ * a la derecha el carrito con cantidades, descuento, nombre del cliente y medio de pago.
+ * Al cobrar crea la venta por el total con descuento y ofrece descargar el comprobante PDF.
+ */
 export default function PosPage() {
   const client = useQueryClient()
   const productsQuery = useQuery({ queryKey: ['products'], queryFn: getProducts })
@@ -21,7 +28,9 @@ export default function PosPage() {
   const [error, setError] = useState('')
   const [lastSaleId, setLastSaleId] = useState<string | null>(null)
   const subtotal = useMemo(() => cart.reduce((total, item) => total + item.salePrice * item.quantity, 0), [cart])
+  // El descuento nunca puede superar el subtotal ni dejar el total negativo.
   const total = Math.max(0, subtotal - Math.min(Number(discount || 0), subtotal))
+  // Registra la venta; al terminar limpia el carrito y refresca productos, resumen y notificaciones.
   const mutation = useMutation({
     mutationFn: () => createSale(cart.map(item => ({ productId: item.id, quantity: item.quantity })), Number(discount || 0), method, total, customerName),
     onSuccess: (sale) => {
@@ -38,7 +47,9 @@ export default function PosPage() {
     onError: (err: Error) => { setError(err.message); setMessage('') }
   })
   const filtered = (productsQuery.data ?? []).filter(product => product.isActive && product.name.toLowerCase().includes(search.toLowerCase()))
+  const posPage = usePagination(filtered, 12, search)
 
+  /** Agrega un producto al carrito o suma una unidad si ya está, sin pasar del stock disponible. */
   function add(product: Product) {
     setCart(current => {
       const found = current.find(item => item.id === product.id)
@@ -47,6 +58,7 @@ export default function PosPage() {
     })
   }
 
+  /** Suma o resta `delta` a la cantidad de una línea (tope: stock); si llega a 0 la quita del carrito. */
   function change(id: string, delta: number) {
     setCart(current => current.map(item => item.id === id ? { ...item, quantity: Math.min(item.currentStock, item.quantity + delta) } : item).filter(item => item.quantity > 0))
   }
@@ -64,7 +76,8 @@ export default function PosPage() {
           {productsQuery.isLoading && <EmptyState>Cargando productos...</EmptyState>}
           {productsQuery.isError && <Feedback kind="error">No se pudieron cargar los productos. Intenta actualizar.</Feedback>}
           {!productsQuery.isLoading && !productsQuery.isError && filtered.length === 0 && <EmptyState>No hay productos disponibles para esta búsqueda.</EmptyState>}
-          {!productsQuery.isLoading && !productsQuery.isError && filtered.length > 0 && <div className="pos-product-grid">{filtered.map(product => <button className="product-tile" key={product.id} disabled={product.currentStock <= 0} onClick={() => add(product)}><strong>{product.name}</strong><span>{money(product.salePrice)}</span><small>{product.currentStock > 0 ? 'Stock ' + product.currentStock : 'Sin stock'}</small></button>)}</div>}
+          {!productsQuery.isLoading && !productsQuery.isError && filtered.length > 0 && <div className="pos-product-grid">{posPage.pageItems.map(product => <button className="product-tile" key={product.id} disabled={product.currentStock <= 0} onClick={() => add(product)}><strong>{product.name}</strong><span>{money(product.salePrice)}</span><small>{product.currentStock > 0 ? 'Stock ' + product.currentStock : 'Sin stock'}</small></button>)}</div>}
+          <Pagination {...posPage} label="productos" />
         </Panel>
 
         <Panel as="aside" className="pos-cart">

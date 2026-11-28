@@ -6,8 +6,14 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BillaresPos.Api.Inventory;
 
+/// <summary>
+/// Endpoint HTTP para registrar conteos físicos de inventario y ajustar el stock del sistema.
+/// </summary>
 public static class PhysicalInventoryEndpoints
 {
+    /// <summary>
+    /// Registra POST /api/inventory/physical-counts con la política "AdministratorOrOwner".
+    /// </summary>
     public static void MapPhysicalInventoryEndpoints(this WebApplication app)
     {
         app.MapPost("/api/inventory/physical-counts", ConfirmAsync)
@@ -15,6 +21,16 @@ public static class PhysicalInventoryEndpoints
             .WithTags("Inventory");
     }
 
+    /// <summary>
+    /// Confirma un conteo físico: compara lo contado con el stock del sistema y ajusta las diferencias.
+    /// </summary>
+    /// <remarks>
+    /// POST /api/inventory/physical-counts. Política "AdministratorOrOwner".
+    /// Exige al menos un ítem y cantidades enteras no negativas; todos los productos deben existir y estar activos.
+    /// En una transacción Serializable guarda el conteo con cada ítem (sistema, físico, diferencia); por cada diferencia
+    /// distinta de cero fija CurrentStock al valor físico y registra un InventoryMovement PhysicalCountAdjustment.
+    /// Devuelve 201 Created con el resumen del conteo.
+    /// </remarks>
     private static async Task<IResult> ConfirmAsync(
         ConfirmPhysicalCountRequest request,
         AppDbContext db,

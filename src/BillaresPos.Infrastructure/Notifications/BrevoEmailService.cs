@@ -6,6 +6,9 @@ using Microsoft.Extensions.Logging;
 
 namespace BillaresPos.Infrastructure.Notifications;
 
+/// <summary>
+/// Envío de correo por la API HTTP de Brevo. Se usa cuando Email:Enabled es true y Email:Provider es "Brevo".
+/// </summary>
 public sealed class BrevoEmailService(
     HttpClient httpClient,
     IConfiguration configuration,
@@ -13,6 +16,10 @@ public sealed class BrevoEmailService(
 {
     private const string Endpoint = "https://api.brevo.com/v3/smtp/email";
 
+    /// <summary>
+    /// Arma la petición (remitente Email:From/FromName, texto plano y adjunto en base64) y la envía con Email:BrevoApiKey.
+    /// Si Brevo responde con error, lo registra en el log y lanza InvalidOperationException.
+    /// </summary>
     public async Task SendAsync(EmailMessage message, CancellationToken cancellationToken = default)
     {
         var apiKey = configuration["Email:BrevoApiKey"];
@@ -52,6 +59,7 @@ public sealed class BrevoEmailService(
         throw new InvalidOperationException($"Brevo rejected the email ({(int)response.StatusCode}).");
     }
 
+    /// <summary>Cuerpo JSON que espera el endpoint de Brevo para enviar un correo.</summary>
     private sealed class BrevoEmailRequest
     {
         [JsonPropertyName("sender")] public required BrevoContact Sender { get; init; }
@@ -61,12 +69,14 @@ public sealed class BrevoEmailService(
         [JsonPropertyName("attachment")] public IReadOnlyList<BrevoAttachment>? Attachment { get; init; }
     }
 
+    /// <summary>Correo y nombre de un remitente o destinatario en Brevo.</summary>
     private sealed class BrevoContact
     {
         [JsonPropertyName("email")] public required string Email { get; init; }
         [JsonPropertyName("name")] public string? Name { get; init; }
     }
 
+    /// <summary>Adjunto de Brevo: contenido en base64 y nombre del archivo.</summary>
     private sealed class BrevoAttachment
     {
         [JsonPropertyName("content")] public required string Content { get; init; }

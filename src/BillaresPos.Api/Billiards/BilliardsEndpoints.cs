@@ -12,8 +12,16 @@ using Microsoft.EntityFrameworkCore;
 
 namespace BillaresPos.Api.Billiards;
 
+/// <summary>
+/// Endpoints HTTP del módulo de billar: mesas, sesiones con tiempo, pausas, consumos y cierre con cobro.
+/// Las mesas pueden ser de billar (cobran tiempo) o de bar (BilliardTableKind.Regular, solo consumo).
+/// </summary>
 public static class BilliardsEndpoints
 {
+    /// <summary>
+    /// Registra el hub SignalR /hubs/billiards y el grupo /api/billiards (política "CashierOrAbove");
+    /// crear y editar mesas exige además "AdministratorOrOwner".
+    /// </summary>
     public static void MapBilliardsEndpoints(this WebApplication app)
     {
         app.MapHub<BilliardsHub>("/hubs/billiards");
@@ -35,6 +43,13 @@ public static class BilliardsEndpoints
         group.MapPost("/sessions/{sessionId:guid}/close", CloseAsync);
     }
 
+    /// <summary>
+    /// Lista las mesas activas ordenadas por nombre, con su sesión activa (si la tiene) y el total consumido en ella.
+    /// </summary>
+    /// <remarks>
+    /// GET /api/billiards/tables. Política "CashierOrAbove". Solo lectura.
+    /// Devuelve una lista de <see cref="BilliardTableResponse"/>; ConsumptionTotal es 0 si la mesa no tiene sesión activa.
+    /// </remarks>
     private static async Task<IResult> GetTablesAsync(AppDbContext db, CancellationToken ct)
     {
         var active = await db.BilliardSessions
@@ -59,6 +74,15 @@ public static class BilliardsEndpoints
         }));
     }
 
+    /// <summary>
+    /// Crea una mesa nueva (de billar o de bar) en el negocio actual.
+    /// </summary>
+    /// <remarks>
+    /// POST /api/billiards/tables. Políticas "CashierOrAbove" + "AdministratorOrOwner".
+    /// Valida nombre obligatorio y tipo válido; para mesas de billar, tarifa no negativa e incremento positivo.
+    /// El nombre (recortado) debe ser único en el negocio. Las mesas de bar se guardan con tarifa 0 e incremento 15.
+    /// Devuelve 201 Created con la mesa creada.
+    /// </remarks>
     private static async Task<IResult> CreateTableAsync(
         CreateBilliardTableRequest request, AppDbContext db, ICurrentTenant tenant,
         CancellationToken ct)
@@ -89,6 +113,15 @@ public static class BilliardsEndpoints
                 table.BillingIncrementMinutes, table.Status, null, null, 0, null, table.Kind, 0));
     }
 
+    /// <summary>
+    /// Edita el nombre de una mesa y, si es de billar, su tarifa por hora y fracción de cobro.
+    /// </summary>
+    /// <remarks>
+    /// PATCH /api/billiards/tables/{tableId}. Políticas "CashierOrAbove" + "AdministratorOrOwner".
+    /// Valida nombre obligatorio y único; en mesas de billar la tarifa debe ser entera no negativa y el incremento positivo.
+    /// En mesas de bar se ignoran tarifa e incremento. Los cambios no afectan sesiones ya abiertas (usan snapshots).
+    /// Devuelve la mesa actualizada (sin datos de sesión) o 404 si no existe o está inactiva.
+    /// </remarks>
     private static async Task<IResult> UpdateTableAsync(
         Guid tableId, UpdateBilliardTableRequest request, AppDbContext db,
         ICurrentTenant tenant, CancellationToken ct)
@@ -121,6 +154,15 @@ public static class BilliardsEndpoints
         return Results.Ok(new BilliardTableResponse(table.Id, table.Name, table.HourlyRate,
             table.BillingIncrementMinutes, table.Status, null, null, 0, null, table.Kind, 0));
     }
+    /// <summary>
+    /// Abre una sesión en una mesa disponible y la marca como ocupada.
+    /// </summary>
+    /// <remarks>
+    /// POST /api/billiards/tables/{tableId}/start. Política "CashierOrAbove".
+    /// Exige que el usuario tenga un turno de caja abierto y que la mesa esté activa y en estado Available.
+    /// Corre en una transacción Serializable; guarda snapshots de tarifa e incremento de la mesa en la sesión.
+    /// Emite "tableUpdated" por SignalR al grupo del negocio y devuelve 201 Created con la sesión en ceros.
+    /// </remarks>
     private static async Task<IResult> StartAsync(
         Guid tableId, AppDbContext db, ICurrentTenant tenant, ICurrentUser user,
         IClock clock, IHubContext<BilliardsHub> hub, CancellationToken ct)
@@ -157,6 +199,14 @@ public static class BilliardsEndpoints
             new BilliardSessionResponse(session.Id, table.Id, session.Status, 0, 0, 0, 0, 0, null, session.StartedAtUtc, null));
     }
 
+    /// <summary>
+    /// Pausa el conteo de tiempo de la sesión activa de una mesa de billar.
+    /// </summary>
+    /// <remarks>
+    /// POST /api/billiards/tables/{tableId}/pause. Política "CashierOrAbove".
+    /// Las mesas de bar no se pausan; la mesa debe estar Occupied y la sesión no pausada.
+    /// Guarda PausedAtUtc, deja la mesa en Paused, emite "tableUpdated" por SignalR y devuelve 204.
+    /// </remarks>
     private static async Task<IResult> PauseAsync(
         Guid tableId, AppDbContext db, ICurrentTenant tenant, IClock clock,
         IHubContext<BilliardsHub> hub, CancellationToken ct)
@@ -173,6 +223,14 @@ public static class BilliardsEndpoints
         return Results.NoContent();
     }
 
+    /// <summary>
+    /// Reanuda una sesión pausada.
+    /// </summary>
+    /// <remarks>
+    /// POST /api/billiards/tables/{tableId}/resume. Política "CashierOrAbove".
+    /// La mesa debe estar Paused. Suma los segundos de la pausa a TotalPausedSeconds, limpia PausedAtUtc,
+    /// vuelve la mesa a Occupied, emite "tableUpdated" por SignalR y devuelve 204.
+    /// </remarks>
     private static async Task<IResult> ResumeAsync(
         Guid tableId, AppDbContext db, ICurrentTenant tenant, IClock clock,
         IHubContext<BilliardsHub> hub, CancellationToken ct)
@@ -189,6 +247,16 @@ public static class BilliardsEndpoints
         return Results.NoContent();
     }
 
+    /// <summary>
+    /// Agrega un producto a la cuenta de una sesión activa.
+    /// </summary>
+    /// <remarks>
+    /// POST /api/billiards/sessions/{sessionId}/consumptions. Política "CashierOrAbove".
+    /// La cantidad debe ser entera y positiva; sesión y producto deben existir (producto activo).
+    /// Verifica stock con <see cref="EnsureStockAsync"/> pero NO descuenta inventario (eso ocurre al cerrar).
+    /// Si ya hay una línea del mismo producto al mismo precio, suma la cantidad y devuelve 200 con su id;
+    /// si no, crea la línea con snapshots de nombre, precio y costo promedio y devuelve 201 con el id nuevo.
+    /// </remarks>
     private static async Task<IResult> AddConsumptionAsync(
         Guid sessionId, AddBilliardConsumptionRequest request, AppDbContext db,
         ICurrentTenant tenant, ICurrentUser user, IClock clock, CancellationToken ct)
@@ -228,6 +296,14 @@ public static class BilliardsEndpoints
         return Results.Created($"/api/billiards/sessions/{session.Id}/consumptions/{consumption.Id}", consumption.Id);
     }
 
+    /// <summary>
+    /// Cambia la cantidad de un consumo de una sesión activa y recalcula su subtotal.
+    /// </summary>
+    /// <remarks>
+    /// PATCH /api/billiards/sessions/{sessionId}/consumptions/{consumptionId}. Política "CashierOrAbove".
+    /// La cantidad debe ser entera y positiva; solo si aumenta se valida stock. Usa el precio unitario congelado
+    /// de la línea. No toca inventario. Devuelve 204.
+    /// </remarks>
     private static async Task<IResult> UpdateConsumptionAsync(
         Guid sessionId, Guid consumptionId, UpdateBilliardConsumptionRequest request, AppDbContext db,
         ICurrentTenant tenant, CancellationToken ct)
@@ -250,6 +326,13 @@ public static class BilliardsEndpoints
         return Results.NoContent();
     }
 
+    /// <summary>
+    /// Verifica que el stock actual del producto alcance para lo ya consumido en la sesión más la cantidad adicional.
+    /// Lanza ValidationAppException indicando cuántas unidades quedan si no alcanza.
+    /// </summary>
+    /// <remarks>
+    /// Solo considera los consumos de esta sesión; no reserva stock frente a otras sesiones o ventas abiertas.
+    /// </remarks>
     private static async Task EnsureStockAsync(AppDbContext db, Guid sessionId, Domain.Products.Product product, decimal additionalQuantity, CancellationToken ct)
     {
         var alreadyInSession = await db.BilliardConsumptions
@@ -263,6 +346,13 @@ public static class BilliardsEndpoints
         }
     }
 
+    /// <summary>
+    /// Elimina una línea de consumo de una sesión activa.
+    /// </summary>
+    /// <remarks>
+    /// DELETE /api/billiards/sessions/{sessionId}/consumptions/{consumptionId}. Política "CashierOrAbove".
+    /// Requiere negocio resuelto; 404 si el consumo no pertenece a una sesión activa. No toca inventario. Devuelve 204.
+    /// </remarks>
     private static async Task<IResult> DeleteConsumptionAsync(
         Guid sessionId, Guid consumptionId, AppDbContext db, ICurrentTenant tenant, CancellationToken ct)
     {
@@ -278,6 +368,18 @@ public static class BilliardsEndpoints
         await db.SaveChangesAsync(ct);
         return Results.NoContent();
     }
+    /// <summary>
+    /// Cierra una sesión activa, la cobra y genera la venta correspondiente.
+    /// </summary>
+    /// <remarks>
+    /// POST /api/billiards/sessions/{sessionId}/close. Política "CashierOrAbove".
+    /// Valida al menos un pago, todos enteros y positivos, y que la suma sea exactamente el total (tiempo + consumos).
+    /// Todo corre en una transacción Serializable: verifica stock de cada producto consumido, crea la venta
+    /// (número consecutivo, turno de caja abierto del usuario si lo hay, una línea de tiempo si hubo minutos
+    /// facturables, una línea por consumo y los pagos), descuenta CurrentStock y registra InventoryMovement tipo Sale
+    /// con referencia "BilliardSession". Deja la sesión Closed y la mesa Available, emite "tableUpdated" por SignalR
+    /// y devuelve el resumen de la sesión con el SaleId.
+    /// </remarks>
     private static async Task<IResult> CloseAsync(
         Guid sessionId, CloseBilliardSessionRequest request, AppDbContext db,
         ICurrentTenant tenant, ICurrentUser user, IClock clock,
@@ -296,11 +398,13 @@ public static class BilliardsEndpoints
         var table = await db.BilliardTables.FirstOrDefaultAsync(x => x.Id == session.BilliardTableId, ct);
         if (table is null) throw new NotFoundException("No se encontró la mesa de billar.");
 
+        // Si la sesión está pausada al cerrar, la pausa en curso también se descuenta del tiempo.
         var ended = clock.UtcNow;
         var pausedSeconds = session.TotalPausedSeconds + (session.PausedAtUtc is null
             ? 0
             : Math.Max(0, (long)(ended - session.PausedAtUtc.Value).TotalSeconds));
         var elapsed = Math.Max(0, (long)(ended - session.StartedAtUtc).TotalSeconds - pausedSeconds);
+        // Cobro por tiempo = minutos facturables (redondeados hacia arriba a la fracción) x tarifa por minuto.
         var billed = BilledMinutes(table, session, elapsed);
         var timeCharge = decimal.Round(billed * session.HourlyRateSnapshot / 60m, 2, MidpointRounding.ToEven);
         var consumptionTotal = decimal.Round(session.Consumptions.Sum(x => x.Subtotal), 2);
@@ -321,11 +425,13 @@ public static class BilliardsEndpoints
                 throw new ValidationAppException("Inventario insuficiente para el consumo de billar.",
                     new Dictionary<string, string[]> { ["quantity"] = [$"{products[pair.Key].Name} no tiene inventario suficiente."] });
 
+        // Número consecutivo de venta = máximo actual del negocio + 1.
         var number = (await db.Sales.Select(x => (long?)x.SequentialNumber).MaxAsync(ct) ?? 0) + 1;
         var activeCashShiftId = await db.CashShifts
             .Where(x => x.UserId == user.UserId && x.Status == BillaresPos.Domain.CashManagement.CashShiftStatus.Open)
             .Select(x => (Guid?)x.Id)
             .FirstOrDefaultAsync(ct);
+        // Las notas "Billiard session {id}" enlazan la venta con su sesión (ver BilliardSaleLookup).
         var sale = new Sale
         {
             Id = Guid.NewGuid(), TenantId = session.TenantId, SequentialNumber = number,
@@ -357,6 +463,7 @@ public static class BilliardsEndpoints
                 Id = Guid.NewGuid(), TenantId = sale.TenantId, SaleId = sale.Id,
                 Method = payment.Method, Amount = payment.Amount
             });
+        // Aquí sí se descuenta el inventario de lo consumido y queda el movimiento para el kardex.
         foreach (var pair in quantities)
         {
             products[pair.Key].CurrentStock -= pair.Value;
@@ -382,6 +489,14 @@ public static class BilliardsEndpoints
             elapsed, billed, timeCharge, consumptionTotal, total, sale.Id, session.StartedAtUtc, session.EndedAtUtc));
     }
 
+    /// <summary>
+    /// Devuelve el detalle de una sesión (abierta o cerrada) con sus consumos y los totales calculados al momento.
+    /// </summary>
+    /// <remarks>
+    /// GET /api/billiards/sessions/{sessionId}. Política "CashierOrAbove". Solo lectura.
+    /// Para sesiones abiertas calcula el tiempo hasta ahora (descontando pausas, incluida la pausa en curso);
+    /// para cerradas usa EndedAtUtc. Los consumos se ordenan por fecha de creación.
+    /// </remarks>
     private static async Task<IResult> GetSessionAsync(Guid sessionId, AppDbContext db, IClock clock, CancellationToken ct)
     {
         var session = await db.BilliardSessions.Include(x => x.Consumptions).FirstOrDefaultAsync(x => x.Id == sessionId, ct);
@@ -397,12 +512,20 @@ public static class BilliardsEndpoints
         return Results.Ok(new BilliardSessionDetailResponse(session.Id, table.Id, session.Status, elapsed, billed, timeCharge, consumptionTotal, decimal.Round(timeCharge + consumptionTotal, 2), session.Consumptions.OrderBy(x => x.CreatedAt).Select(x => new BilliardConsumptionResponse(x.Id, x.ProductId, x.DescriptionSnapshot, x.Quantity, x.UnitPrice, x.Subtotal)).ToList(), session.StartedAtUtc, session.EndedAtUtc));
     }
 
+    /// <summary>
+    /// Calcula los minutos facturables: redondea el tiempo jugado hacia arriba al múltiplo de la fracción de cobro
+    /// guardada en la sesión (por ejemplo, con fracción de 15 min, 16 minutos jugados se cobran como 30).
+    /// </summary>
+    /// <returns>0 para mesas de bar o si no ha transcurrido tiempo.</returns>
     private static int BilledMinutes(BilliardTable table, BilliardSession session, long elapsedSeconds)
     {
         if (table.Kind != BilliardTableKind.Billiard || elapsedSeconds == 0) return 0;
         return (int)(Math.Ceiling(elapsedSeconds / 60m / session.BillingIncrementMinutesSnapshot) * session.BillingIncrementMinutesSnapshot);
     }
 
+    /// <summary>
+    /// Busca una mesa y su sesión activa; lanza NotFoundException si falta alguna de las dos.
+    /// </summary>
     private static async Task<(BilliardTable Table, BilliardSession Session)> ActiveTableAsync(
         Guid tableId, AppDbContext db, CancellationToken ct)
     {
@@ -413,6 +536,10 @@ public static class BilliardsEndpoints
         return (table, session);
     }
 
+    /// <summary>
+    /// Envía el evento SignalR "tableUpdated" al grupo "tenant:{tenantId}" con el estado de la mesa y de la sesión,
+    /// para que todas las pantallas del negocio se actualicen en tiempo real.
+    /// </summary>
     private static Task BroadcastAsync(IHubContext<BilliardsHub> hub, Guid tenantId,
         BilliardTable table, BilliardSession session, CancellationToken ct) =>
         hub.Clients.Group($"tenant:{tenantId}").SendAsync("tableUpdated", new
